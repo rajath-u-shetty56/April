@@ -44,7 +44,7 @@ The browser never receives final metric values. It loads the raw fixtures and de
 | Rename an event | Add the new name to the behavior's `any` condition while retaining the old name. | Both event names contribute to one feature without changing the feature key. |
 | Change the eligible audience | Change the status or plan condition in `analytics-definitions.json`. | Denominators and account memberships recalculate without editing JavaScript. |
 | Change account plan/status over time | Add a later `$groupidentify` update. | Reports before and after the transition use the state known at their own endpoint. |
-| Remove account context | Remove `groups.account` from an event. | The event is excluded and counted under `missing_account_context`. |
+| Remove account context | Remove `groups.account` from an event. | The event is excluded and counted under `missing_account`. |
 | Mark coverage incomplete | Add or extend a `partial` coverage range. | Values still render with an explicit reliability warning. |
 | Add a high-volume customer | Increase one account's generated events. | Evidence exposes the outlier while median depth remains representative. |
 | Ask an unplanned PM question | Derive “Which eligible accounts did not adopt?” from eligible minus adopting accounts. | The evidence is sufficient without adding a custom metric. |

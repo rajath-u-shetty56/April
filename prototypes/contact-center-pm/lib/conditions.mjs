@@ -65,5 +65,6 @@ export function matchesBehavior(event, behavior) {
 
 export function matchesAudience(accountKey, audience, asOfExclusive, context) {
   const group = groupStateAt(context.timeline, accountKey, asOfExclusive);
+  if (Object.keys(group).length === 0) return result(false, ["No historical group state was available"], [{ code: "historical_state_unavailable", account: accountKey }]);
   return evaluateCondition(audience.condition, { group });
 }

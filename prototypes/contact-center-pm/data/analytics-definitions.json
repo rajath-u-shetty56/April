@@ -5,13 +5,16 @@
     { "key": "call_ended", "label": "Call ended", "supporting": true, "condition": { "path": "event", "operator": "equals", "value": "call_ended" } },
     { "key": "call_transfer", "label": "Call transfer", "condition": { "path": "event", "operator": "equals", "value": "call_transfer_initiated" } },
     { "key": "callback", "label": "Callback", "condition": { "path": "event", "operator": "equals", "value": "callback_requested" } },
+    { "key": "callback_fulfilled", "label": "Callback fulfilled", "supporting": true, "condition": { "path": "event", "operator": "equals", "value": "callback_fulfilled" } },
     { "key": "supervisor_listen", "label": "Supervisor listen", "condition": { "path": "event", "operator": "equals", "value": "listen_started" } },
     { "key": "supervisor_whisper", "label": "Supervisor whisper", "condition": { "path": "event", "operator": "equals", "value": "whisper_started" } },
     { "key": "supervisor_barge", "label": "Supervisor barge", "condition": { "path": "event", "operator": "equals", "value": "barge_started" } },
+    { "key": "supervisor_assistance", "label": "Supervisor assistance", "supporting": true, "condition": { "any": [{ "path": "event", "operator": "equals", "value": "listen_started" }, { "path": "event", "operator": "equals", "value": "whisper_started" }, { "path": "event", "operator": "equals", "value": "barge_started" }] } },
     { "key": "ai_call_summary", "label": "AI call summary", "condition": { "path": "event", "operator": "equals", "value": "call_summary_generated" } }
   ],
   "audiences": [
-    { "key": "active_contact_center_accounts", "label": "Active Contact Center accounts", "condition": { "all": [{ "path": "group.contact_center_status", "operator": "equals", "value": "active" }, { "path": "group.contact_center_plan", "operator": "in", "value": ["basic", "growth", "enterprise"] }] } }
+    { "key": "active_contact_center_accounts", "label": "Active Contact Center accounts", "condition": { "all": [{ "path": "group.contact_center_status", "operator": "equals", "value": "active" }, { "path": "group.contact_center_plan", "operator": "in", "value": ["basic", "growth", "enterprise"] }] } },
+    { "key": "contact_center_accounts", "label": "All Contact Center accounts", "condition": { "path": "group.contact_center_plan", "operator": "exists" } }
   ],
   "features": [
     { "key": "call_transfer", "label": "Call transfer", "behavior": "call_transfer" },
@@ -21,6 +24,7 @@
     { "key": "supervisor_barge", "label": "Supervisor barge", "behavior": "supervisor_barge" },
     { "key": "ai_call_summary", "label": "AI call summary", "behavior": "ai_call_summary" }
   ],
+  "supported_windows": [30, 60, 90],
   "reports": [
     { "key": "feature_adoption", "type": "adoption", "label": "Feature adoption", "audience": "active_contact_center_accounts", "window_days": 30 },
     { "key": "feature_depth", "type": "depth", "label": "Median use per adopting account", "audience": "active_contact_center_accounts", "window_days": 30 },

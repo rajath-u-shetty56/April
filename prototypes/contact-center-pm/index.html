@@ -24,7 +24,9 @@
           <button id="reset-filters" class="quiet-button" type="button">Reset</button>
         </div>
         <div class="filter-grid">
-          <label>Analysis ends <input data-testid="end-date-filter" id="end-date" type="date" value="2026-10-01"></label>
+          <label>Analysis through <input data-testid="end-date-filter" id="end-date" type="date" value="2026-09-30"></label>
+          <label>Window <select data-testid="window-filter" id="window-filter"></select></label>
+          <label>Audience <select data-testid="audience-filter" id="audience-filter"></select></label>
           <label>Plan <select data-testid="plan-filter" id="plan-filter"><option value="all">All plans</option></select></label>
           <label>Segment <select data-testid="segment-filter" id="segment-filter"><option value="all">All segments</option></select></label>
           <label>Feature <select data-testid="feature-filter" id="feature-filter"><option value="all">All features</option></select></label>
@@ -48,7 +50,7 @@
         </div>
         <div class="matrix-wrap">
           <div class="matrix-label y-label">Higher depth</div>
-          <div id="feature-matrix" class="matrix" role="img" aria-label="Feature adoption and usage depth matrix"></div>
+          <div id="feature-matrix" class="matrix" role="group" aria-label="Feature adoption and usage depth matrix"></div>
           <div class="matrix-label x-label">Higher adoption →</div>
         </div>
       </section>
@@ -65,7 +67,7 @@
       </section>
     </main>
 
-    <dialog data-testid="evidence-drawer" id="evidence-dialog" class="evidence-dialog">
+    <dialog data-testid="evidence-drawer" id="evidence-dialog" class="evidence-dialog" aria-labelledby="evidence-title">
       <div class="dialog-head"><div><p class="eyebrow">Metric evidence</p><h2 id="evidence-title">Details</h2></div><button id="close-evidence" class="icon-button" aria-label="Close evidence">×</button></div>
       <div id="evidence-content"></div>
     </dialog>

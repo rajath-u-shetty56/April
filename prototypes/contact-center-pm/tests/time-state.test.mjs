@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { containsTimestamp, latestCompleteIsoWeek, previousEqualInterval, previousIsoWeeks, rollingInterval } from "../lib/time.mjs";
+import { containsTimestamp, inclusiveDateEnd, latestCompleteIsoWeek, parseUtc, previousEqualInterval, previousIsoWeeks, rollingInterval } from "../lib/time.mjs";
 import { buildGroupTimeline, coverageForInterval, groupStateAt } from "../lib/state.mjs";
 
 test("intervals are half-open and rolling comparisons have equal length", () => {
@@ -19,6 +19,12 @@ test("complete ISO weeks exclude the current partial week", () => {
     { start: "2026-09-14T00:00:00.000Z", end: "2026-09-21T00:00:00.000Z" },
     { start: "2026-09-07T00:00:00.000Z", end: "2026-09-14T00:00:00.000Z" },
   ]);
+});
+
+test("UI dates are inclusive and timestamp parsing rejects offsets and impossible dates", () => {
+  assert.equal(inclusiveDateEnd("2026-09-30"), "2026-10-01T00:00:00.000Z");
+  assert.throws(() => parseUtc("2026-02-30T00:00:00Z"), /Invalid UTC timestamp/);
+  assert.throws(() => parseUtc("2026-09-30T05:30:00+05:30"), /Invalid UTC timestamp/);
 });
 
 test("historical group state merges only changes known before the endpoint", () => {

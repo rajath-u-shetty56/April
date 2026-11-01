@@ -24,7 +24,7 @@ test("adoption uses period-end audience and exposes exact evidence", () => {
   assert.deepEqual(metric.population, { numerator: 2, denominator: 2 });
   assert.deepEqual(metric.evidence.adopting_accounts, ["acme", "bravo"]);
   assert.deepEqual(metric.evidence.eligible_accounts, ["acme", "bravo"]);
-  assert.equal(metric.exclusions.missing_account_context, 1);
+  assert.equal(metric.exclusions.missing_account, 1);
   assert.ok(metric.warnings.some(({ code }) => code === "incomplete_coverage"));
 });
 
@@ -44,7 +44,7 @@ test("depth calculates an even-sized median", () => {
 
 test("stickiness uses complete ISO weeks and configured active-week threshold", () => {
   const weekly = ["2026-08-24", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21"];
-  const stickyEvents = [profile("acme"), profile("bravo")];
+  const stickyEvents = [profile("acme"), profile("bravo"), profile("inactive-current")];
   weekly.forEach((date, week) => {
     stickyEvents.push({ ...use("acme", 1), timestamp: `${date}T10:00:00Z` });
     if (week >= 2) stickyEvents.push({ ...use("bravo", 2), timestamp: `${date}T10:00:00Z` });
@@ -54,6 +54,7 @@ test("stickiness uses complete ISO weeks and configured active-week threshold", 
   const metric = calculateStickiness({
     ...input,
     events: stickyEvents,
+    accounts: [{ key: "acme" }, { key: "bravo" }, { key: "inactive-current" }],
     timeline: buildGroupTimeline(stickyEvents, "account"),
     interval: { start: "2026-09-21T00:00:00Z", end: "2026-09-28T00:00:00Z" },
     lookback_weeks: 4,
@@ -61,8 +62,20 @@ test("stickiness uses complete ISO weeks and configured active-week threshold", 
   });
   assert.deepEqual(metric.evidence.sticky_accounts, ["acme"]);
   assert.equal(metric.value, 50);
+  assert.deepEqual(metric.evidence.current_active_accounts, ["acme", "bravo"]);
+  assert.deepEqual(metric.population, { numerator: 1, denominator: 2 });
   assert.equal(metric.evidence.activity_by_account.bravo.lookback_active_weeks, 2);
   assert.ok(metric.warnings.some(({ code }) => code === "incomplete_coverage"));
+});
+
+test("metrics reject same-named events from another product", () => {
+  const metric = calculateAdoption({
+    ...input,
+    events: [...events, { ...use("charlie", 8), properties: { product: "another_product" } }],
+    audience: { key: "all", condition: { path: "group.status", operator: "in", value: ["active", "cancelled"] } },
+  });
+  assert.equal(metric.evidence.adopting_accounts.includes("charlie"), false);
+  assert.equal(metric.exclusions.wrong_product, 1);
 });
 
 test("abandonment compares equal windows and separates lost eligibility", () => {

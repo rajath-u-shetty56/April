@@ -13,6 +13,7 @@ const requiredScenarios = [
   "missing_account_context",
   "event_version_evolution",
   "incomplete_coverage",
+  "boundary_time",
 ];
 
 test("fixture generation is deterministic and covers at least 90 days", () => {
@@ -74,8 +75,13 @@ test("stress scenarios remain explainable through semantic reports", () => {
   const nonAdopters = adoption.evidence.eligible_accounts.filter((account) => !adoption.evidence.adopting_accounts.includes(account));
 
   assert.ok(nonAdopters.length > 0, "unplanned PM question: which eligible accounts did not adopt?");
-  assert.equal(adoption.exclusions.missing_account_context, 1);
+  assert.equal(adoption.exclusions.missing_account, 1);
   assert.ok(adoption.warnings.some(({ code }) => code === "incomplete_coverage"));
   assert.equal(depth.evidence.maximum.account, "golf");
   assert.ok(depth.evidence.maximum.count > depth.value);
+  const startBoundary = dataset.events.find(({ properties }) => properties.boundary === "start");
+  const endBoundary = dataset.events.find(({ properties }) => properties.boundary === "end");
+  assert.ok(adoption.evidence.observed_event_count > 0);
+  assert.equal(startBoundary.timestamp, adoption.period.start);
+  assert.equal(endBoundary.timestamp, adoption.period.end);
 });

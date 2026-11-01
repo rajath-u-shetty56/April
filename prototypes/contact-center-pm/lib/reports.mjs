@@ -41,8 +41,15 @@ function filteredAudience(audience, filters) {
 const formulas = {
   adoption: "adopting eligible accounts / eligible accounts × 100",
   depth: "median qualifying events per adopting account",
-  stickiness: "sticky eligible accounts / eligible accounts × 100",
+  stickiness: "sticky current users / eligible accounts using the feature in the current complete week × 100",
   abandonment: "previous users with zero current usage / comparable previous users × 100",
+};
+
+const questions = {
+  adoption: "How broadly has this feature been adopted by the selected account audience?",
+  depth: "How intensely do adopting accounts use this feature?",
+  stickiness: "Are accounts using the feature this week returning to it consistently?",
+  abandonment: "Which previously active accounts now have no observed feature usage?",
 };
 
 export function runReport(reportKey, filters, context) {
@@ -51,8 +58,12 @@ export function runReport(reportKey, filters, context) {
   const feature = context.features.get(filters.feature);
   if (!feature) throw new TypeError(`Unknown feature: ${filters.feature}`);
   const behavior = context.behaviors.get(feature.behavior);
-  const audience = filteredAudience(context.audiences.get(report.audience), filters);
-  const interval = report.type === "stickiness" ? latestCompleteIsoWeek(filters.end) : rollingInterval(filters.end, report.window_days);
+  const audienceKey = filters.audience ?? report.audience;
+  const baseAudience = context.audiences.get(audienceKey);
+  if (!baseAudience) throw new TypeError(`Unknown audience: ${audienceKey}`);
+  const audience = filteredAudience(baseAudience, filters);
+  const windowDays = filters.window_days ?? report.window_days;
+  const interval = report.type === "stickiness" ? latestCompleteIsoWeek(filters.end) : rollingInterval(filters.end, windowDays);
   const input = {
     events: context.dataset.events,
     accounts: context.dataset.accounts,
@@ -67,10 +78,11 @@ export function runReport(reportKey, filters, context) {
   };
   const calculate = { adoption: calculateAdoption, depth: calculateDepth, stickiness: calculateStickiness, abandonment: calculateAbandonment }[report.type];
   return {
-    report: { key: report.key, label: report.label, type: report.type },
+    report: { key: report.key, label: report.label, type: report.type, window_days: windowDays, lookback_weeks: report.lookback_weeks, minimum_active_weeks: report.minimum_active_weeks },
     feature: { key: feature.key, label: feature.label },
-    behavior: { key: behavior.key, label: behavior.label },
-    audience: { key: audience.key, label: audience.label, filters: { plan: filters.plan ?? "all", segment: filters.segment ?? "all" } },
+    behavior,
+    audience: { ...audience, filters: { plan: filters.plan ?? "all", segment: filters.segment ?? "all" } },
+    question: questions[report.type],
     formula: formulas[report.type],
     ...calculate(input),
   };

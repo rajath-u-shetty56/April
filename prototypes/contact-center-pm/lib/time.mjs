@@ -1,9 +1,11 @@
 const DAY = 86_400_000;
 
 export function parseUtc(timestamp) {
-  if (typeof timestamp !== "string" || !/(Z|[+-]\d\d:\d\d)$/.test(timestamp)) throw new TypeError(`Invalid UTC timestamp: ${timestamp}`);
+  const match = typeof timestamp === "string" && timestamp.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d{3}))?Z$/);
+  if (!match) throw new TypeError(`Invalid UTC timestamp: ${timestamp}`);
   const value = Date.parse(timestamp);
-  if (!Number.isFinite(value)) throw new TypeError(`Invalid UTC timestamp: ${timestamp}`);
+  const canonical = `${match[1]}.${match[2] ?? "000"}Z`;
+  if (!Number.isFinite(value) || new Date(value).toISOString() !== canonical) throw new TypeError(`Invalid UTC timestamp: ${timestamp}`);
   return value;
 }
 
@@ -18,6 +20,12 @@ export function rollingInterval(endExclusive, dayCount) {
   if (!Number.isInteger(dayCount) || dayCount <= 0) throw new RangeError("dayCount must be a positive integer");
   const end = parseUtc(endExclusive);
   return { start: iso(end - dayCount * DAY), end: iso(end) };
+}
+
+export function inclusiveDateEnd(date) {
+  if (typeof date !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new TypeError(`Invalid calendar date: ${date}`);
+  const start = parseUtc(`${date}T00:00:00Z`);
+  return iso(start + DAY);
 }
 
 export function previousEqualInterval(interval) {

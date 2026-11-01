@@ -32,6 +32,10 @@
       {
         "key": "incomplete_coverage",
         "product": "contact_center"
+      },
+      {
+        "key": "boundary_time",
+        "event": "listen_started"
       }
     ]
   },
@@ -40,73 +44,85 @@
       "key": "acme",
       "name": "Acme Inc.",
       "segment": "Enterprise",
-      "plan": "enterprise"
+      "plan": "enterprise",
+      "status": "active"
     },
     {
       "key": "bravo",
       "name": "Bravo Inc.",
       "segment": "Mid-market",
-      "plan": "growth"
+      "plan": "growth",
+      "status": "active"
     },
     {
       "key": "charlie",
       "name": "Charlie Inc.",
       "segment": "SMB",
-      "plan": "basic"
+      "plan": "basic",
+      "status": "active"
     },
     {
       "key": "delta",
       "name": "Delta Inc.",
       "segment": "Enterprise",
-      "plan": "enterprise"
+      "plan": "enterprise",
+      "status": "active"
     },
     {
       "key": "echo",
       "name": "Echo Inc.",
       "segment": "Mid-market",
-      "plan": "growth"
+      "plan": "enterprise",
+      "status": "active"
     },
     {
       "key": "foxtrot",
       "name": "Foxtrot Inc.",
       "segment": "SMB",
-      "plan": "basic"
+      "plan": "basic",
+      "status": "active"
     },
     {
       "key": "golf",
       "name": "Golf Inc.",
       "segment": "Enterprise",
-      "plan": "enterprise"
+      "plan": "enterprise",
+      "status": "active"
     },
     {
       "key": "hotel",
       "name": "Hotel Inc.",
       "segment": "Mid-market",
-      "plan": "growth"
+      "plan": "growth",
+      "status": "active"
     },
     {
       "key": "india",
       "name": "India Inc.",
       "segment": "SMB",
-      "plan": "basic"
+      "plan": "basic",
+      "status": "active"
     },
     {
       "key": "juliet",
       "name": "Juliet Inc.",
       "segment": "Enterprise",
-      "plan": "enterprise"
+      "plan": "enterprise",
+      "status": "active"
     },
     {
       "key": "kilo",
       "name": "Kilo Inc.",
       "segment": "Mid-market",
-      "plan": "growth"
+      "plan": "growth",
+      "status": "cancelled"
     },
     {
       "key": "lima",
       "name": "Lima Inc.",
       "segment": "SMB",
-      "plan": "basic"
+      "plan": "basic",
+      "status": "active"
     }
   ],
   "events": [
@@ -22708,6 +22724,20 @@
       }
     },
     {
+      "id": "00000000-0000-4000-8000-000000002014",
+      "event": "listen_started",
+      "timestamp": "2026-09-01T00:00:00.000Z",
+      "distinct_id": "acme:boundary-start",
+      "groups": {
+        "account": "acme"
+      },
+      "properties": {
+        "product": "contact_center",
+        "version": 1,
+        "boundary": "start"
+      }
+    },
+    {
       "id": "00000000-0000-4000-8000-000000001549",
       "event": "callback_fulfilled",
       "timestamp": "2026-09-01T10:00:00.000Z",
@@ -29331,6 +29361,20 @@
         "call_id": "juliet-121-2",
         "duration_seconds": 470,
         "version": 1
+      }
+    },
+    {
+      "id": "00000000-0000-4000-8000-000000002015",
+      "event": "listen_started",
+      "timestamp": "2026-10-01T00:00:00.000Z",
+      "distinct_id": "acme:boundary-end",
+      "groups": {
+        "account": "acme"
+      },
+      "properties": {
+        "product": "contact_center",
+        "version": 1,
+        "boundary": "end"
       }
     }
   ],

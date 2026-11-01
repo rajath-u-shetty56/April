@@ -44,7 +44,13 @@ export function generateDataset() {
     events.push({ id: stableId(sequence++), event, timestamp: iso(timestamp), distinct_id: distinctId, groups, properties });
   };
 
-  const accounts = accountSpecs.map(([key, segment, plan]) => ({ key, name: `${key[0].toUpperCase()}${key.slice(1)} Inc.`, segment, plan }));
+  const accounts = accountSpecs.map(([key, segment, initialPlan]) => ({
+    key,
+    name: `${key[0].toUpperCase()}${key.slice(1)} Inc.`,
+    segment,
+    plan: key === "echo" ? "enterprise" : initialPlan,
+    status: key === "kilo" ? "cancelled" : "active",
+  }));
 
   for (const [key, segment, plan] of accountSpecs) {
     add("$groupidentify", START, `system:${key}`, { account: key }, {
@@ -97,6 +103,9 @@ export function generateDataset() {
 
   // A malformed producer event is retained so the prototype can show an explicit exclusion.
   add("listen_started", Date.parse("2026-09-15T12:00:00Z"), "unknown-agent", {}, { product: "contact_center", version: 1 });
+  // Exact boundaries pin half-open 30-day behavior: start included, end excluded.
+  add("listen_started", Date.parse("2026-09-01T00:00:00Z"), "acme:boundary-start", { account: "acme" }, { product: "contact_center", version: 1, boundary: "start" });
+  add("listen_started", END, "acme:boundary-end", { account: "acme" }, { product: "contact_center", version: 1, boundary: "end" });
 
   events.sort((a, b) => a.timestamp.localeCompare(b.timestamp) || a.id.localeCompare(b.id));
   return {
@@ -113,6 +122,7 @@ export function generateDataset() {
         { key: "missing_account_context", event: "listen_started" },
         { key: "event_version_evolution", event: "call_summary_generated" },
         { key: "incomplete_coverage", product: "contact_center" },
+        { key: "boundary_time", event: "listen_started" },
       ],
     },
     accounts,
