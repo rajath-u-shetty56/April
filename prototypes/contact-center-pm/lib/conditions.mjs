@@ -20,12 +20,24 @@ const result = (matched, reasons = [], warnings = []) => ({ matched, reasons, wa
 
 export function evaluateCondition(condition, context) {
   if (condition.all) {
-    const children = condition.all.map((child) => evaluateCondition(child, context));
-    return result(children.every(({ matched }) => matched), children.flatMap(({ reasons }) => reasons), children.flatMap(({ warnings }) => warnings));
+    const reasons = [];
+    const warnings = [];
+    for (const child of condition.all) {
+      const evaluated = evaluateCondition(child, context);
+      reasons.push(...evaluated.reasons);
+      warnings.push(...evaluated.warnings);
+      if (!evaluated.matched) return result(false, reasons, warnings);
+    }
+    return result(true, reasons, warnings);
   }
   if (condition.any) {
-    const children = condition.any.map((child) => evaluateCondition(child, context));
-    return result(children.some(({ matched }) => matched), children.flatMap(({ reasons }) => reasons), children.flatMap(({ warnings }) => warnings));
+    const failures = [];
+    for (const child of condition.any) {
+      const evaluated = evaluateCondition(child, context);
+      if (evaluated.matched) return result(true, [], evaluated.warnings);
+      failures.push(evaluated);
+    }
+    return result(false, failures.flatMap(({ reasons }) => reasons), failures.flatMap(({ warnings }) => warnings));
   }
   if (condition.not) {
     const child = evaluateCondition(condition.not, context);

@@ -35,3 +35,28 @@ test("behavior and historical audience helpers use event and group contexts", ()
 test("unknown operators fail as configuration errors", () => {
   assert.throws(() => evaluateCondition({ path: "event", operator: "contains_magic", value: "x" }, { event }), /Unsupported operator/);
 });
+
+test("irrelevant failed branches do not leak property type warnings", () => {
+  const callback = { event: "callback_requested", properties: { product: "contact_center" }, groups: { account: "acme" } };
+  const versionedListen = {
+    all: [
+      { path: "event", operator: "equals", value: "listen_started" },
+      { path: "properties.version", operator: "greater_than", value: 1 },
+    ],
+  };
+  assert.deepEqual(evaluateCondition(versionedListen, { event: callback }).warnings, []);
+
+  const either = {
+    any: [
+      { path: "properties.version", operator: "greater_than", value: 1 },
+      { path: "event", operator: "equals", value: "callback_requested" },
+    ],
+  };
+  const anyResult = evaluateCondition(either, { event: callback });
+  assert.equal(anyResult.matched, true);
+  assert.deepEqual(anyResult.warnings, []);
+
+  const relevant = evaluateCondition(versionedListen, { event: { ...callback, event: "listen_started" } });
+  assert.equal(relevant.matched, false);
+  assert.equal(relevant.warnings[0].code, "incompatible_property_type");
+});
