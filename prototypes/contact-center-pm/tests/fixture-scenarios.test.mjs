@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readFileSync } from "node:fs";
 
 import { generateDataset } from "../data/generate-mock-data.mjs";
+import { createAnalyticsContext, runReport } from "../lib/reports.mjs";
 
 const requiredScenarios = [
   "outlier_depth",
@@ -60,4 +62,20 @@ test("fixture includes account history, event evolution, missing context, and in
   assert.deepEqual([...ticketVersions].sort(), [1, 2]);
   assert.ok(dataset.events.some(({ event, groups }) => event !== "$groupidentify" && !groups?.account));
   assert.ok(dataset.coverage.some(({ state }) => state === "partial"));
+});
+
+test("stress scenarios remain explainable through semantic reports", () => {
+  const dataset = generateDataset();
+  const definitions = JSON.parse(readFileSync(new URL("../data/analytics-definitions.json", import.meta.url)));
+  const context = createAnalyticsContext(dataset, definitions);
+  const filters = { feature: "supervisor_listen", end: dataset.metadata.period_end };
+  const adoption = runReport("feature_adoption", filters, context);
+  const depth = runReport("feature_depth", { ...filters, feature: "call_transfer" }, context);
+  const nonAdopters = adoption.evidence.eligible_accounts.filter((account) => !adoption.evidence.adopting_accounts.includes(account));
+
+  assert.ok(nonAdopters.length > 0, "unplanned PM question: which eligible accounts did not adopt?");
+  assert.equal(adoption.exclusions.missing_account_context, 1);
+  assert.ok(adoption.warnings.some(({ code }) => code === "incomplete_coverage"));
+  assert.equal(depth.evidence.maximum.account, "golf");
+  assert.ok(depth.evidence.maximum.count > depth.value);
 });
