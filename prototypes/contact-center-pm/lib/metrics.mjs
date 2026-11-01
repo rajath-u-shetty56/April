@@ -1,6 +1,6 @@
 import { matchesAudience, matchesBehavior } from "./conditions.mjs";
 import { coverageForInterval } from "./state.mjs";
-import { containsTimestamp } from "./time.mjs";
+import { containsTimestamp, previousEqualInterval, previousIsoWeeks } from "./time.mjs";
 
 function eligibleAccounts(input, asOf = input.interval.end) {
   return input.accounts.map(({ key }) => key).filter((key) => matchesAudience(key, input.audience, asOf, { timeline: input.timeline }).matched).sort();
@@ -67,4 +67,54 @@ export function calculateDepth(input) {
     counts_by_account: Object.fromEntries(entries),
     maximum,
   }, { missing_account_context: missingAccountContext }, [...reliabilityResult.warnings, ...behaviorWarnings]);
+}
+
+export function calculateStickiness(input) {
+  const lookbackWeeks = input.lookback_weeks;
+  const minimumActiveWeeks = input.minimum_active_weeks;
+  if (!Number.isInteger(lookbackWeeks) || !Number.isInteger(minimumActiveWeeks)) throw new TypeError("Stickiness thresholds must be integers");
+  const lookbacks = previousIsoWeeks(input.interval, lookbackWeeks);
+  const eligible = eligibleAccounts(input);
+  const current = qualifyingEvents(input, input.interval);
+  const currentAccounts = new Set(current.events.map(({ account }) => account));
+  const weeklySets = lookbacks.map((interval) => new Set(qualifyingEvents(input, interval).events.map(({ account }) => account)));
+  const activityByAccount = {};
+  const sticky = [];
+  for (const account of eligible) {
+    const lookbackActiveWeeks = weeklySets.filter((set) => set.has(account)).length;
+    activityByAccount[account] = { active_in_current_week: currentAccounts.has(account), lookback_active_weeks: lookbackActiveWeeks };
+    if (currentAccounts.has(account) && lookbackActiveWeeks >= minimumActiveWeeks) sticky.push(account);
+  }
+  const fullInterval = { start: lookbacks.at(-1)?.start ?? input.interval.start, end: input.interval.end };
+  const reliabilityResult = reliability(input, fullInterval);
+  return baseResult(input, eligible.length ? sticky.length / eligible.length * 100 : null, { numerator: sticky.length, denominator: eligible.length }, {
+    sticky_accounts: sticky,
+    eligible_accounts: eligible,
+    activity_by_account: activityByAccount,
+    current_week: input.interval,
+    lookback_weeks: lookbacks,
+    minimum_active_weeks: minimumActiveWeeks,
+  }, { missing_account_context: current.missingAccountContext }, reliabilityResult.warnings, input.interval);
+}
+
+export function calculateAbandonment(input) {
+  const currentInterval = input.interval;
+  const previousPeriod = previousEqualInterval(currentInterval);
+  const previousEligible = new Set(eligibleAccounts({ ...input, interval: previousPeriod }, previousPeriod.end));
+  const currentEligible = new Set(eligibleAccounts(input, currentInterval.end));
+  const previousUsage = qualifyingEvents(input, previousPeriod);
+  const currentUsage = qualifyingEvents(input, currentInterval);
+  const previousUsers = new Set(previousUsage.events.map(({ account }) => account));
+  const currentUsers = new Set(currentUsage.events.map(({ account }) => account));
+  const comparable = [...previousEligible].filter((account) => currentEligible.has(account) && previousUsers.has(account)).sort();
+  const abandoned = comparable.filter((account) => !currentUsers.has(account));
+  const lostEligibility = [...previousEligible].filter((account) => !currentEligible.has(account) && previousUsers.has(account)).sort();
+  const reliabilityResult = reliability(input, { start: previousPeriod.start, end: currentInterval.end });
+  return baseResult(input, comparable.length ? abandoned.length / comparable.length * 100 : null, { numerator: abandoned.length, denominator: comparable.length }, {
+    abandoned_accounts: abandoned,
+    comparable_previous_users: comparable,
+    lost_eligibility: lostEligibility,
+    previous_period: previousPeriod,
+    current_period: currentInterval,
+  }, { missing_account_context: previousUsage.missingAccountContext + currentUsage.missingAccountContext }, reliabilityResult.warnings, currentInterval);
 }

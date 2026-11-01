@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { calculateAdoption, calculateDepth } from "../lib/metrics.mjs";
+import { calculateAbandonment, calculateAdoption, calculateDepth, calculateStickiness } from "../lib/metrics.mjs";
 import { buildGroupTimeline } from "../lib/state.mjs";
 
 const profile = (key, status = "active") => ({ event: "$groupidentify", timestamp: "2026-01-01T00:00:00Z", properties: { $group_type: "account", $group_key: key, $group_set: { status } } });
@@ -40,4 +40,49 @@ test("depth is median usage per adopting account and keeps outliers in evidence"
 test("depth calculates an even-sized median", () => {
   const metric = calculateDepth(input);
   assert.equal(metric.value, 1.5);
+});
+
+test("stickiness uses complete ISO weeks and configured active-week threshold", () => {
+  const weekly = ["2026-08-24", "2026-08-31", "2026-09-07", "2026-09-14", "2026-09-21"];
+  const stickyEvents = [profile("acme"), profile("bravo")];
+  weekly.forEach((date, week) => {
+    stickyEvents.push({ ...use("acme", 1), timestamp: `${date}T10:00:00Z` });
+    if (week >= 2) stickyEvents.push({ ...use("bravo", 2), timestamp: `${date}T10:00:00Z` });
+  });
+  // Exact current-week end belongs to the following, excluded week.
+  stickyEvents.push({ ...use("bravo", 3), timestamp: "2026-09-28T00:00:00Z" });
+  const metric = calculateStickiness({
+    ...input,
+    events: stickyEvents,
+    timeline: buildGroupTimeline(stickyEvents, "account"),
+    interval: { start: "2026-09-21T00:00:00Z", end: "2026-09-28T00:00:00Z" },
+    lookback_weeks: 4,
+    minimum_active_weeks: 3,
+  });
+  assert.deepEqual(metric.evidence.sticky_accounts, ["acme"]);
+  assert.equal(metric.value, 50);
+  assert.equal(metric.evidence.activity_by_account.bravo.lookback_active_weeks, 2);
+  assert.ok(metric.warnings.some(({ code }) => code === "incomplete_coverage"));
+});
+
+test("abandonment compares equal windows and separates lost eligibility", () => {
+  const history = [
+    profile("acme"), profile("bravo"), profile("charlie"),
+    { event: "$groupidentify", timestamp: "2026-02-15T00:00:00Z", properties: { $group_type: "account", $group_key: "charlie", $group_set: { status: "cancelled" } } },
+    { ...use("acme", 1), timestamp: "2026-01-15T00:00:00Z" },
+    { ...use("bravo", 2), timestamp: "2026-01-16T00:00:00Z" },
+    { ...use("bravo", 3), timestamp: "2026-02-16T00:00:00Z" },
+    { ...use("charlie", 4), timestamp: "2026-01-17T00:00:00Z" },
+  ];
+  const metric = calculateAbandonment({
+    ...input,
+    events: history,
+    timeline: buildGroupTimeline(history, "account"),
+    interval: { start: "2026-02-01T00:00:00Z", end: "2026-03-01T00:00:00Z" },
+  });
+  assert.deepEqual(metric.evidence.abandoned_accounts, ["acme"]);
+  assert.deepEqual(metric.evidence.lost_eligibility, ["charlie"]);
+  assert.deepEqual(metric.evidence.previous_period, { start: "2026-01-04T00:00:00.000Z", end: "2026-02-01T00:00:00.000Z" });
+  assert.equal(metric.value, 50);
+  assert.equal(JSON.stringify(metric).includes("churn"), false);
 });
