@@ -28,6 +28,7 @@ INSTALLED_APPS = [
     "analytics_platform.events",
     "analytics_platform.group_analytics",
     "analytics_platform.ingestion",
+    "analytics_platform.semantics",
 ]
 
 MIDDLEWARE = [

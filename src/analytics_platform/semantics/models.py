@@ -1,0 +1,127 @@
+from django.core.exceptions import ValidationError
+from django.db import models
+
+from analytics_platform.catalog.models import Project
+from analytics_platform.common.models import UUIDTimeStampedModel
+from analytics_platform.semantics.validators import validate_json_object
+
+PRODUCT_KEY_MAX_LENGTH = 80
+DEFINITION_KEY_MAX_LENGTH = 120
+DEFINITION_NAME_MAX_LENGTH = 160
+OBJECT_TYPE_MAX_LENGTH = 80
+
+
+class SemanticDefinitionStatus(models.TextChoices):
+    DRAFT = "draft", "Draft"
+    PUBLISHED = "published", "Published"
+    ARCHIVED = "archived", "Archived"
+
+
+class BehaviorDefinition(UUIDTimeStampedModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="behavior_definitions",
+    )
+    product_key = models.CharField(max_length=PRODUCT_KEY_MAX_LENGTH, blank=True, default="")
+    key = models.SlugField(max_length=DEFINITION_KEY_MAX_LENGTH)
+    name = models.CharField(max_length=DEFINITION_NAME_MAX_LENGTH)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=SemanticDefinitionStatus.choices,
+        default=SemanticDefinitionStatus.DRAFT,
+    )
+    condition = models.JSONField(validators=[validate_json_object])
+
+    class Meta:
+        ordering = ("project_id", "product_key", "key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "product_key", "key"),
+                name="sem_behavior_scope_key_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        namespace = f"{self.product_key}/" if self.product_key else ""
+        return f"{self.project}:{namespace}{self.key}"
+
+
+class AudienceDefinition(UUIDTimeStampedModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="audience_definitions",
+    )
+    product_key = models.CharField(max_length=PRODUCT_KEY_MAX_LENGTH, blank=True, default="")
+    key = models.SlugField(max_length=DEFINITION_KEY_MAX_LENGTH)
+    name = models.CharField(max_length=DEFINITION_NAME_MAX_LENGTH)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=SemanticDefinitionStatus.choices,
+        default=SemanticDefinitionStatus.DRAFT,
+    )
+    object_type = models.CharField(max_length=OBJECT_TYPE_MAX_LENGTH)
+    condition = models.JSONField(validators=[validate_json_object])
+
+    class Meta:
+        ordering = ("project_id", "product_key", "key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "product_key", "key"),
+                name="sem_audience_scope_key_unique",
+            )
+        ]
+
+    def __str__(self) -> str:
+        namespace = f"{self.product_key}/" if self.product_key else ""
+        return f"{self.project}:{namespace}{self.key}"
+
+
+class FeatureDefinition(UUIDTimeStampedModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="feature_definitions",
+    )
+    product_key = models.CharField(max_length=PRODUCT_KEY_MAX_LENGTH, blank=True, default="")
+    key = models.SlugField(max_length=DEFINITION_KEY_MAX_LENGTH)
+    name = models.CharField(max_length=DEFINITION_NAME_MAX_LENGTH)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=SemanticDefinitionStatus.choices,
+        default=SemanticDefinitionStatus.DRAFT,
+    )
+    behavior = models.ForeignKey(
+        BehaviorDefinition,
+        on_delete=models.PROTECT,
+        related_name="features",
+    )
+
+    class Meta:
+        ordering = ("project_id", "product_key", "key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "product_key", "key"),
+                name="sem_feature_scope_key_unique",
+            )
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.behavior_id is None:
+            return
+        if self.project_id != self.behavior.project_id:
+            raise ValidationError({"behavior": "Feature and behavior must belong to one project."})
+        if self.behavior.product_key and self.product_key != self.behavior.product_key:
+            raise ValidationError(
+                {"behavior": "Feature and behavior must belong to one product scope."}
+            )
+
+    def __str__(self) -> str:
+        namespace = f"{self.product_key}/" if self.product_key else ""
+        return f"{self.project}:{namespace}{self.key}"
+
