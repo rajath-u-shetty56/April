@@ -141,6 +141,40 @@ def test_audience_condition_must_be_a_json_object(project):
 
 
 @pytest.mark.django_db
+def test_draft_definition_accepts_incomplete_condition(project):
+    behavior = BehaviorDefinition(
+        project=project,
+        product_key="contact_center",
+        key="draft_behavior",
+        name="Draft behavior",
+        condition={"planned": "later"},
+    )
+
+    behavior.full_clean()
+
+
+@pytest.mark.django_db
+@pytest.mark.parametrize("model", [BehaviorDefinition, AudienceDefinition])
+def test_published_definition_requires_executable_condition(project, model):
+    values = {
+        "project": project,
+        "product_key": "contact_center",
+        "key": "invalid_published",
+        "name": "Invalid published definition",
+        "status": SemanticDefinitionStatus.PUBLISHED,
+        "condition": {"planned": "later"},
+    }
+    if model is AudienceDefinition:
+        values["object_type"] = "account"
+    definition = model(**values)
+
+    with pytest.raises(ValidationError) as error:
+        definition.full_clean()
+
+    assert "condition" in error.value.message_dict
+
+
+@pytest.mark.django_db
 def test_feature_rejects_behavior_from_another_project(project):
     workspace = Workspace.objects.create(key="other", name="Other")
     other_project = Project.objects.create(workspace=workspace, key="main", name="Main")

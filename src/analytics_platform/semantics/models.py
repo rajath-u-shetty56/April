@@ -3,6 +3,10 @@ from django.db import models
 
 from analytics_platform.catalog.models import Project
 from analytics_platform.common.models import UUIDTimeStampedModel
+from analytics_platform.semantics.conditions import (
+    ConditionConfigurationError,
+    validate_condition,
+)
 from analytics_platform.semantics.validators import validate_json_object
 
 PRODUCT_KEY_MAX_LENGTH = 80
@@ -43,6 +47,11 @@ class BehaviorDefinition(UUIDTimeStampedModel):
             )
         ]
 
+    def clean(self) -> None:
+        super().clean()
+        if self.status == SemanticDefinitionStatus.PUBLISHED:
+            _validate_published_condition(self.condition)
+
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
         return f"{self.project}:{namespace}{self.key}"
@@ -74,6 +83,11 @@ class AudienceDefinition(UUIDTimeStampedModel):
                 name="sem_audience_scope_key_unique",
             )
         ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.status == SemanticDefinitionStatus.PUBLISHED:
+            _validate_published_condition(self.condition)
 
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
@@ -124,4 +138,11 @@ class FeatureDefinition(UUIDTimeStampedModel):
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
         return f"{self.project}:{namespace}{self.key}"
+
+
+def _validate_published_condition(condition: object) -> None:
+    try:
+        validate_condition(condition)
+    except ConditionConfigurationError as error:
+        raise ValidationError({"condition": str(error)}) from error
 

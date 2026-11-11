@@ -151,16 +151,17 @@ The lifecycle is:
 
 A reusable business action represented by a JSON condition. One behavior can
 combine several event names or property predicates, allowing the product concept
-to remain stable when instrumentation evolves. This iteration verifies only that
-the top-level condition is a JSON object; parsing and executing the condition
-language is deferred.
+to remain stable when instrumentation evolves. Draft definitions need only a JSON
+object, so unfinished configuration can be saved. Published definitions must use
+the executable condition grammar described below.
 
 ### AudienceDefinition
 
 A reusable population represented by a JSON condition. `object_type` identifies
 what the report will count, such as `user`, `account`, or another group type.
-Audiences will eventually establish report populations and denominators, but this
-iteration does not execute their conditions.
+Published audience conditions follow the same grammar as behaviors. The current
+engine can evaluate them against supplied group state; historical group-state
+reconstruction is not yet implemented.
 
 ### FeatureDefinition
 
@@ -169,10 +170,30 @@ protected from deletion. A feature and behavior must belong to the same project;
 a product-scoped feature may use either a project-wide behavior or a behavior from
 the same product scope.
 
+### Condition engine
+
+Conditions are nested JSON objects built from `all`, `any`, and `not`, or from a
+leaf predicate containing `path`, `operator`, and usually `value`. Supported paths
+are `event`, `distinct_id`, `properties.*`, `groups.*`, and `group.*`. Supported
+operators are equality, inequality, membership, existence, and numeric
+comparisons. Values use strict JSON types; the engine does not convert `"42"` to
+`42`. Missing values and explicit `null` values are different.
+
+Evaluation returns a match result plus short reasons and structured warnings.
+For example, comparing a missing or non-numeric property numerically returns an
+`incompatible_property_type` warning rather than raising an application error.
+Conditions are limited to ten nested levels to keep configuration understandable
+and safe to execute.
+
+Run `python manage.py seed_contact_center_semantics --project-id <uuid>` to create
+the initial published Contact Center behaviors, audiences, and features. The
+command is idempotent and updates only its known keys within the selected project
+and `contact_center` product scope.
+
 ## Not implemented
 
 No persisted person, person identity mapping, group-membership graph, historical
 group-property table, rejected-payload, report, dashboard, metric-result, or MCP
-models are present. Semantic condition execution, definition versioning, and
+models are present. SQL compilation/query pushdown, definition versioning, and
 approval history are also deferred.
 Rejection monitoring uses sanitized structured logs and log-derived counter samples.
