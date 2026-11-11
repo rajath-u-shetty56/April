@@ -54,23 +54,31 @@ def evaluate_condition(
 def condition_paths(condition: dict[str, object]) -> tuple[str, ...]:
     """Return predicate paths after validating the complete condition."""
 
+    return tuple(predicate["path"] for predicate in condition_predicates(condition))
+
+
+def condition_predicates(condition: dict[str, object]) -> tuple[dict[str, object], ...]:
+    """Return leaf predicates after validating the complete condition."""
+
     validate_condition(condition)
-    paths: list[str] = []
-    _collect_paths(condition, paths)
-    return tuple(paths)
+    predicates: list[dict[str, object]] = []
+    _collect_predicates(condition, predicates)
+    return tuple(predicates)
 
 
-def _collect_paths(node: dict[str, object], paths: list[str]) -> None:
+def _collect_predicates(
+    node: dict[str, object], predicates: list[dict[str, object]]
+) -> None:
     if "all" in node:
         for child in node["all"]:
-            _collect_paths(child, paths)
+            _collect_predicates(child, predicates)
     elif "any" in node:
         for child in node["any"]:
-            _collect_paths(child, paths)
+            _collect_predicates(child, predicates)
     elif "not" in node:
-        _collect_paths(node["not"], paths)
+        _collect_predicates(node["not"], predicates)
     else:
-        paths.append(node["path"])
+        predicates.append(node)
 
 
 def _validate_node(node: object, *, depth: int, max_depth: int) -> None:

@@ -97,6 +97,18 @@ def test_exists_distinguishes_json_null_from_missing(project):
     assert set(missing.values_list("distinct_id", flat=True)) == {"missing"}
 
 
+def test_equals_json_null_does_not_match_a_missing_property(project):
+    null_event = _event(project, actor="null", properties={"value": None})
+    _event(project, actor="missing", properties={"other": None})
+
+    matched = apply_event_condition(
+        Event.objects.filter(project=project),
+        {"path": "properties.value", "operator": "equals", "value": None},
+    )
+
+    assert set(matched.values_list("id", flat=True)) == {null_event.id}
+
+
 def test_not_can_match_a_missing_property(project):
     missing = _event(project, actor="missing", properties={})
     _event(project, actor="high", properties={"priority": "high"})

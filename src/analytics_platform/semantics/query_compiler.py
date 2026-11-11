@@ -77,7 +77,9 @@ class _Compiler:
         if operator in _NUMERIC_OPERATORS:
             raise SemanticQueryError(f"Numeric comparison is not supported for {field_name}.")
         candidates = value if operator == "in" else [value]
-        if not isinstance(candidates, list) or any(not isinstance(item, str) for item in candidates):
+        if not isinstance(candidates, list) or any(
+            not isinstance(item, str) for item in candidates
+        ):
             raise SemanticQueryError(f"{field_name} conditions require string values.")
         lookup = _LOOKUPS[operator]
         result = Q(**{f"{field_name}__{lookup}": value})

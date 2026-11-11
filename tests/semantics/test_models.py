@@ -192,6 +192,23 @@ def test_published_behavior_rejects_group_profile_path(project):
 
 
 @pytest.mark.django_db
+def test_published_behavior_rejects_numeric_event_comparison(project):
+    behavior = BehaviorDefinition(
+        project=project,
+        product_key="contact_center",
+        key="invalid_event_comparison",
+        name="Invalid event comparison",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition={"path": "event", "operator": "greater_than", "value": 10},
+    )
+
+    with pytest.raises(ValidationError) as error:
+        behavior.full_clean()
+
+    assert "condition" in error.value.message_dict
+
+
+@pytest.mark.django_db
 def test_published_audience_rejects_event_path(project):
     audience = AudienceDefinition(
         project=project,

@@ -185,6 +185,17 @@ For example, comparing a missing or non-numeric property numerically returns an
 Conditions are limited to ten nested levels to keep configuration understandable
 and safe to execute.
 
+Published behaviors can be compiled into PostgreSQL queries over event fields,
+event properties, and event group keys. Published audiences can be compiled into
+queries over current `GroupProfile.properties`. The compiler uses parameterized
+Django expressions rather than accepting SQL fragments.
+
+The semantic service resolves definitions within one project, preferring an exact
+product scope and falling back to a project-wide definition. It can return behavior
+event, actor, and group counts, and calculate feature adoption against a published
+audience. Feature-adoption denominators currently use `current_group_profile`; they
+must not be interpreted as historical period-end entitlement.
+
 Run `python manage.py seed_contact_center_semantics --project-id <uuid>` to create
 the initial published Contact Center behaviors, audiences, and features. The
 command is idempotent and updates only its known keys within the selected project
@@ -194,6 +205,6 @@ and `contact_center` product scope.
 
 No persisted person, person identity mapping, group-membership graph, historical
 group-property table, rejected-payload, report, dashboard, metric-result, or MCP
-models are present. SQL compilation/query pushdown, definition versioning, and
+models are present. Historical semantic audiences, definition versioning, and
 approval history are also deferred.
 Rejection monitoring uses sanitized structured logs and log-derived counter samples.

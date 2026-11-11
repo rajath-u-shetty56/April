@@ -6,7 +6,7 @@ from analytics_platform.common.models import UUIDTimeStampedModel
 from analytics_platform.semantics.conditions import (
     ConditionConfigurationError,
     condition_paths,
-    validate_condition,
+    condition_predicates,
 )
 from analytics_platform.semantics.validators import validate_json_object
 
@@ -143,7 +143,6 @@ class FeatureDefinition(UUIDTimeStampedModel):
 
 def _validate_published_condition(condition: object, *, target: str) -> None:
     try:
-        validate_condition(condition)
         paths = condition_paths(condition)
     except ConditionConfigurationError as error:
         raise ValidationError({"condition": str(error)}) from error
@@ -160,4 +159,27 @@ def _validate_published_condition(condition: object, *, target: str) -> None:
         raise ValidationError(
             {"condition": f"{target} definitions cannot use path {invalid[0]!r}."}
         )
+    if target == "event":
+        _validate_direct_event_predicates(condition)
+
+
+def _validate_direct_event_predicates(condition: dict[str, object]) -> None:
+    numeric_operators = {
+        "greater_than",
+        "greater_than_or_equal",
+        "less_than",
+        "less_than_or_equal",
+    }
+    for predicate in condition_predicates(condition):
+        path = predicate["path"]
+        if path not in {"event", "distinct_id"} or predicate["operator"] == "exists":
+            continue
+        operator = predicate["operator"]
+        if operator in numeric_operators:
+            raise ValidationError(
+                {"condition": f"Numeric comparison is not supported for {path}."}
+            )
+        values = predicate["value"] if operator == "in" else [predicate["value"]]
+        if any(not isinstance(value, str) for value in values):
+            raise ValidationError({"condition": f"{path} conditions require string values."})
 

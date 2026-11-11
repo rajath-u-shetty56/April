@@ -5,6 +5,7 @@ import pytest
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.events.models import Event
+from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.models import (
     AudienceDefinition,
     BehaviorDefinition,
@@ -12,6 +13,7 @@ from analytics_platform.semantics.models import (
     SemanticDefinitionStatus,
 )
 from analytics_platform.semantics.services import (
+    analyze_feature_adoption,
     query_behavior_usage,
     resolve_audience,
     resolve_behavior,
@@ -159,3 +161,123 @@ def test_query_behavior_usage_omits_group_aggregation_when_not_requested(project
     assert result["event_count"] == 0
     assert "group_type" not in result
     assert "distinct_group_count" not in result
+
+
+def test_query_behavior_usage_has_a_bounded_query_count(project, django_assert_max_num_queries):
+    _behavior(project)
+
+    with django_assert_max_num_queries(2):
+        query_behavior_usage(
+            project,
+            product_key="contact_center",
+            behavior_key="connected",
+            period=_period(),
+        )
+
+
+def _profile(project, key, *, status):
+    return GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key=key,
+        properties={"status": status},
+    )
+
+
+def test_feature_adoption_uses_current_audience_and_behavior_events(project):
+    behavior = _behavior(project)
+    _feature(project, behavior)
+    _audience(project)
+    _profile(project, "acme", status="active")
+    _profile(project, "bravo", status="active")
+    _profile(project, "charlie", status="inactive")
+    inside = datetime(2026, 1, 10, tzinfo=UTC)
+    _event(project, timestamp=inside, actor="agent:1", account="acme")
+    _event(project, timestamp=inside, actor="agent:2", account="acme")
+    _event(project, timestamp=inside, actor="agent:3", account="charlie")
+
+    result = analyze_feature_adoption(
+        project,
+        product_key="contact_center",
+        feature_key="calling",
+        audience_key="active",
+        period=_period(),
+        group_type="account",
+        limit=1,
+    ).to_dict()
+
+    assert result["state_basis"] == "current_group_profile"
+    assert result["numerator"] == 1
+    assert result["denominator"] == 2
+    assert result["adoption_rate"] == 50.0
+    assert result["event_depth"]["total_matching_events"] == 2
+    assert result["event_depth"]["groups"] == {
+        "items": [{"group_key": "acme", "event_count": 2, "distinct_id_count": 2}],
+        "returned_count": 1,
+        "total_count": 1,
+        "truncated": False,
+    }
+    assert result["eligible_group_keys"] == {
+        "items": ["acme"],
+        "returned_count": 1,
+        "total_count": 2,
+        "truncated": True,
+    }
+    assert result["feature"]["behavior_key"] == "connected"
+    assert result["audience"]["key"] == "active"
+
+
+def test_feature_adoption_handles_an_empty_audience(project):
+    behavior = _behavior(project)
+    _feature(project, behavior)
+    _audience(project)
+
+    result = analyze_feature_adoption(
+        project,
+        product_key="contact_center",
+        feature_key="calling",
+        audience_key="active",
+        period=_period(),
+        group_type="account",
+    ).to_dict()
+
+    assert result["numerator"] == 0
+    assert result["denominator"] == 0
+    assert result["adoption_rate"] == 0.0
+
+
+def test_feature_adoption_rejects_audience_for_another_object_type(project):
+    behavior = _behavior(project)
+    _feature(project, behavior)
+    audience = _audience(project)
+    audience.object_type = "team"
+    audience.save(update_fields=["object_type"])
+
+    with pytest.raises(AnalyticsInputError, match="object type"):
+        analyze_feature_adoption(
+            project,
+            product_key="contact_center",
+            feature_key="calling",
+            audience_key="active",
+            period=_period(),
+            group_type="account",
+        )
+
+
+def test_feature_adoption_rejects_population_above_bound(project, monkeypatch):
+    behavior = _behavior(project)
+    _feature(project, behavior)
+    _audience(project)
+    _profile(project, "acme", status="active")
+    _profile(project, "bravo", status="active")
+    monkeypatch.setattr("analytics_platform.semantics.services.MAX_ELIGIBLE_GROUPS", 1)
+
+    with pytest.raises(AnalyticsInputError, match="limited to 1 eligible groups"):
+        analyze_feature_adoption(
+            project,
+            product_key="contact_center",
+            feature_key="calling",
+            audience_key="active",
+            period=_period(),
+            group_type="account",
+        )
