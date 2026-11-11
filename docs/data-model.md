@@ -8,6 +8,9 @@ Workspace
     ├── IngestionCredential
     ├── GroupProfile
     ├── GroupPropertyDefinition
+    ├── BehaviorDefinition
+    │   └── FeatureDefinition
+    ├── AudienceDefinition
     └── Event
 ```
 
@@ -125,8 +128,51 @@ credentials can belong to one project. Only creation/rotation responses disclose
 new full secret. `last_used_at` records successful authentication, even when the
 subsequent event fails validation.
 
+## Semantic definitions
+
+Semantic definitions describe how April should interpret generic events for a
+particular project or product. They are configured metadata, not automatically
+discovered event occurrences. Ingestion continues to discover event and property
+catalog entries, while a product owner or analytics administrator reviews and
+publishes the business meaning.
+
+All three definition models contain `project`, optional `product_key`, `key`,
+`name`, `description`, and status, plus UUID and created/updated timestamps. Keys
+are unique within `project + product_key`. An empty product key represents a
+project-wide definition that can be reused by product-scoped definitions.
+
+The lifecycle is:
+
+- `draft`: suggested or still being configured;
+- `published`: reviewed and approved for analytics;
+- `archived`: retained but no longer used normally.
+
+### BehaviorDefinition
+
+A reusable business action represented by a JSON condition. One behavior can
+combine several event names or property predicates, allowing the product concept
+to remain stable when instrumentation evolves. This iteration verifies only that
+the top-level condition is a JSON object; parsing and executing the condition
+language is deferred.
+
+### AudienceDefinition
+
+A reusable population represented by a JSON condition. `object_type` identifies
+what the report will count, such as `user`, `account`, or another group type.
+Audiences will eventually establish report populations and denominators, but this
+iteration does not execute their conditions.
+
+### FeatureDefinition
+
+A stable product feature linked to one `BehaviorDefinition`. The relationship is
+protected from deletion. A feature and behavior must belong to the same project;
+a product-scoped feature may use either a project-wide behavior or a behavior from
+the same product scope.
+
 ## Not implemented
 
 No persisted person, person identity mapping, group-membership graph, historical
-group-property table, rejected-payload, metric, or MCP models are present.
+group-property table, rejected-payload, report, dashboard, metric-result, or MCP
+models are present. Semantic condition execution, definition versioning, and
+approval history are also deferred.
 Rejection monitoring uses sanitized structured logs and log-derived counter samples.
