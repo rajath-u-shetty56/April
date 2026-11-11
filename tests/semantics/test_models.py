@@ -175,6 +175,41 @@ def test_published_definition_requires_executable_condition(project, model):
 
 
 @pytest.mark.django_db
+def test_published_behavior_rejects_group_profile_path(project):
+    behavior = BehaviorDefinition(
+        project=project,
+        product_key="contact_center",
+        key="active_calling",
+        name="Active calling",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition={"path": "group.status", "operator": "equals", "value": "active"},
+    )
+
+    with pytest.raises(ValidationError) as error:
+        behavior.full_clean()
+
+    assert "condition" in error.value.message_dict
+
+
+@pytest.mark.django_db
+def test_published_audience_rejects_event_path(project):
+    audience = AudienceDefinition(
+        project=project,
+        product_key="contact_center",
+        key="connected_accounts",
+        name="Connected accounts",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        object_type="account",
+        condition={"path": "event", "operator": "equals", "value": "call_connected"},
+    )
+
+    with pytest.raises(ValidationError) as error:
+        audience.full_clean()
+
+    assert "condition" in error.value.message_dict
+
+
+@pytest.mark.django_db
 def test_feature_rejects_behavior_from_another_project(project):
     workspace = Workspace.objects.create(key="other", name="Other")
     other_project = Project.objects.create(workspace=workspace, key="main", name="Main")

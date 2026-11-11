@@ -51,6 +51,28 @@ def evaluate_condition(
     return _evaluate_node(condition, context)
 
 
+def condition_paths(condition: dict[str, object]) -> tuple[str, ...]:
+    """Return predicate paths after validating the complete condition."""
+
+    validate_condition(condition)
+    paths: list[str] = []
+    _collect_paths(condition, paths)
+    return tuple(paths)
+
+
+def _collect_paths(node: dict[str, object], paths: list[str]) -> None:
+    if "all" in node:
+        for child in node["all"]:
+            _collect_paths(child, paths)
+    elif "any" in node:
+        for child in node["any"]:
+            _collect_paths(child, paths)
+    elif "not" in node:
+        _collect_paths(node["not"], paths)
+    else:
+        paths.append(node["path"])
+
+
 def _validate_node(node: object, *, depth: int, max_depth: int) -> None:
     if depth > max_depth:
         raise ConditionConfigurationError(f"Condition exceeds maximum depth of {max_depth}.")

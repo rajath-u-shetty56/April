@@ -5,6 +5,7 @@ from analytics_platform.catalog.models import Project
 from analytics_platform.common.models import UUIDTimeStampedModel
 from analytics_platform.semantics.conditions import (
     ConditionConfigurationError,
+    condition_paths,
     validate_condition,
 )
 from analytics_platform.semantics.validators import validate_json_object
@@ -50,7 +51,7 @@ class BehaviorDefinition(UUIDTimeStampedModel):
     def clean(self) -> None:
         super().clean()
         if self.status == SemanticDefinitionStatus.PUBLISHED:
-            _validate_published_condition(self.condition)
+            _validate_published_condition(self.condition, target="event")
 
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
@@ -87,7 +88,7 @@ class AudienceDefinition(UUIDTimeStampedModel):
     def clean(self) -> None:
         super().clean()
         if self.status == SemanticDefinitionStatus.PUBLISHED:
-            _validate_published_condition(self.condition)
+            _validate_published_condition(self.condition, target="group")
 
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
@@ -140,9 +141,23 @@ class FeatureDefinition(UUIDTimeStampedModel):
         return f"{self.project}:{namespace}{self.key}"
 
 
-def _validate_published_condition(condition: object) -> None:
+def _validate_published_condition(condition: object, *, target: str) -> None:
     try:
         validate_condition(condition)
+        paths = condition_paths(condition)
     except ConditionConfigurationError as error:
         raise ValidationError({"condition": str(error)}) from error
+    if target == "event":
+        invalid = [
+            path
+            for path in paths
+            if path not in {"event", "distinct_id"}
+            and not path.startswith(("properties.", "groups."))
+        ]
+    else:
+        invalid = [path for path in paths if not path.startswith("group.")]
+    if invalid:
+        raise ValidationError(
+            {"condition": f"{target} definitions cannot use path {invalid[0]!r}."}
+        )
 
