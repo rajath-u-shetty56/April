@@ -58,6 +58,11 @@ Contact Center queries or mock metric values in the frontend. The Contact Center
 configuration currently presents four sections: product health, activation and
 retention, power accounts and feature adoption, and accounts needing attention.
 
+Account names in ranking, risk, comparison, and seat-utilization reports link to a
+staff-only account-health page. Its configuration lives in the dashboard definition
+and combines the existing semantic reports with per-account feature usage; it does
+not introduce a separate health-score model or product-specific query path.
+
 Account retention starts with groups active in one interval. User retention starts
 with users when they first perform the configured behavior. Both measure whether the
 same identifiers appear again later; neither is subscription retention. Engagement,

@@ -14,7 +14,11 @@ from analytics_platform.semantics.models import (
     ReportType,
     SemanticDefinitionStatus,
 )
-from analytics_platform.semantics.reporting import execute_dashboard, execute_report
+from analytics_platform.semantics.reporting import (
+    execute_account_health,
+    execute_dashboard,
+    execute_report,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -336,6 +340,40 @@ def test_seat_utilization_compares_active_users_with_licensed_seats(project):
             "utilization_rate": 50.0,
         },
     ]
+
+
+def test_account_health_combines_usage_seats_features_and_risk(project):
+    _seed(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+
+    result = execute_account_health(
+        project,
+        product_key="contact_center",
+        dashboard_key="pm_overview",
+        group_key="acme",
+        period=_period(),
+    )
+
+    assert result["account"]["group_key"] == "acme"
+    assert result["health"]["status"] == "needs_attention"
+    assert result["usage"]["current_event_count"] == 0
+    assert result["usage"]["previous_event_count"] == 2
+    assert result["usage"]["active_users"] == 0
+    assert result["seats"]["licensed_seats"] == 4
+    assert result["seats"]["utilization_rate"] == 50.0
+    assert {feature["key"] for feature in result["features"]} == {
+        "call_transfer",
+        "callback",
+        "supervisor_listen",
+        "supervisor_whisper",
+        "supervisor_barge",
+        "ai_call_summary",
+    }
+    listen = next(
+        feature for feature in result["features"] if feature["key"] == "supervisor_listen"
+    )
+    assert listen["adopted"] is True
+    assert listen["event_count"] == 1
 
 
 def test_engagement_segments_include_eligible_accounts_with_no_usage(project):

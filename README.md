@@ -358,7 +358,8 @@ http://localhost:8000/demo/projects/<project UUID>/products/contact_center/dashb
 Choose a period covered by the project's events. The page calls the read-only dashboard result
 endpoint and renders product-health KPIs, trends, activation funnels, account and user
 retention, engagement segments, feature adoption, slipping-away accounts, seat utilization,
-and accounts with notable usage changes.
+and accounts with notable usage changes. Account rows link to a detailed health view that
+explains usage change, active seats, feature adoption, and observed risk signals.
 See [semantic reporting](docs/semantic-reporting.md) for the response contract and current scope.
 
 ## Existing-data property backfill

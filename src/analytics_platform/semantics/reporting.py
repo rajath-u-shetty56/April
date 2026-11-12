@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from django.db.models import Count, F, Min
+from django.db.models import Count, F, Max, Min
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 
@@ -37,9 +37,11 @@ from analytics_platform.semantics.services import (
     query_behavior_usage,
     resolve_audience,
     resolve_behavior,
+    resolve_feature,
 )
 
 MAX_REPORT_GROUPS = 20_000
+ACCOUNT_HEALTH_REPORT_LIMIT = 200
 
 
 def execute_report(
@@ -137,6 +139,144 @@ def execute_dashboard(
         "period": period.as_dict(),
         "dashboard": _definition_metadata(dashboard),
         "sections": sections,
+    }
+
+
+def execute_account_health(
+    project: Project,
+    *,
+    product_key: str,
+    dashboard_key: str,
+    group_key: str,
+    period: TimeRange,
+) -> dict[str, object]:
+    dashboard = resolve_dashboard(project, product_key, dashboard_key)
+    config = dashboard.layout.get("account_health")
+    if not isinstance(config, dict):
+        raise AnalyticsInputError("dashboard does not configure account health")
+    group_type = config["group_type"]
+    profile = GroupProfile.objects.filter(
+        project=project,
+        group_type=group_type,
+        group_key=group_key,
+    ).first()
+    if profile is None:
+        raise AnalyticsInputError("account profile was not found")
+
+    behavior = resolve_behavior(project, product_key, config["primary_behavior_key"])
+    comparison_report = execute_report(
+        project,
+        product_key=product_key,
+        report_key=config["comparison_report_key"],
+        period=period,
+        limit=ACCOUNT_HEALTH_REPORT_LIMIT,
+    )["data"]
+    comparison = _account_report_item(comparison_report.get("accounts"), group_key)
+    current_period = _time_range_from_dict(comparison_report["current_period"])
+    previous_period = _time_range_from_dict(comparison_report["comparison_period"])
+    current_usage = _account_behavior_usage(
+        project, behavior.condition, current_period, group_type, group_key
+    )
+    previous_usage = _account_behavior_usage(
+        project, behavior.condition, previous_period, group_type, group_key
+    )
+    slipping_report = execute_report(
+        project,
+        product_key=product_key,
+        report_key=config["slipping_report_key"],
+        period=period,
+        limit=ACCOUNT_HEALTH_REPORT_LIMIT,
+    )["data"]
+    slipping = _account_report_item(slipping_report.get("groups"), group_key)
+    seats = _account_report_item(
+        execute_report(
+            project,
+            product_key=product_key,
+            report_key=config["seat_report_key"],
+            period=period,
+            limit=ACCOUNT_HEALTH_REPORT_LIMIT,
+        )["data"].get("accounts"),
+        group_key,
+    )
+    engagement = execute_report(
+        project,
+        product_key=product_key,
+        report_key=config["engagement_report_key"],
+        period=period,
+        limit=ACCOUNT_HEALTH_REPORT_LIMIT,
+    )["data"]
+    engagement_segment = _account_engagement_segment(engagement, group_key)
+
+    features = []
+    for feature_key in config.get("feature_keys", []):
+        feature = resolve_feature(project, product_key, feature_key)
+        usage = _account_behavior_usage(
+            project,
+            feature.behavior.condition,
+            period,
+            group_type,
+            group_key,
+        )
+        features.append(
+            {
+                "key": feature.key,
+                "name": feature.name,
+                "adopted": usage["event_count"] > 0,
+                "event_count": usage["event_count"],
+                "active_users": usage["active_users"],
+                "last_seen_at": usage["last_seen_at"],
+            }
+        )
+
+    reasons = []
+    if slipping is not None:
+        reasons.append(
+            f"No observed core activity in the last {slipping_report['inactivity_days']} days."
+        )
+    if comparison and comparison["status"] == "declined":
+        reasons.append(f"Core usage declined by {abs(comparison['change_percent'])}%.")
+    elif comparison and comparison["status"] == "became_inactive":
+        reasons.append("Core usage stopped in the later comparison period.")
+    if slipping is not None:
+        health_status = "slipping_away"
+    elif comparison and comparison["status"] in {"declined", "became_inactive"}:
+        health_status = "needs_attention"
+    else:
+        health_status = "healthy"
+
+    selected_properties = {
+        key: profile.properties.get(key)
+        for key in config.get("profile_properties", [])
+        if key in profile.properties
+    }
+    return {
+        "scope": Scope(project.pk).to_dict(),
+        "period": period.as_dict(),
+        "current_period": current_period.as_dict(),
+        "previous_period": previous_period.as_dict(),
+        "dashboard": _definition_metadata(dashboard),
+        "account": {
+            "group_type": group_type,
+            "group_key": group_key,
+            "properties": selected_properties,
+        },
+        "health": {"status": health_status, "reasons": reasons},
+        "usage": {
+            "behavior_key": behavior.key,
+            "current_event_count": current_usage["event_count"],
+            "previous_event_count": previous_usage["event_count"],
+            "active_users": current_usage["active_users"],
+            "last_seen_at": current_usage["last_seen_at"],
+            "change_percent": comparison.get("change_percent") if comparison else None,
+            "change_status": comparison.get("status") if comparison else None,
+        },
+        "engagement_segment": engagement_segment,
+        "seats": seats,
+        "features": features,
+        "interpretation": (
+            "Health is based on observed product behavior and current account traits; "
+            "it does not establish subscription churn or causation."
+        ),
     }
 
 
@@ -727,6 +867,53 @@ def _group_event_counts(
         .annotate(event_count=Count("id"))
     )
     return {row["_report_group_key"]: row["event_count"] for row in rows}
+
+
+def _account_behavior_usage(project, condition, period, group_type, group_key):
+    values = (
+        _behavior_events(project, condition, period)
+        .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
+        .filter(_report_group_key=group_key)
+        .aggregate(
+            event_count=Count("id"),
+            active_users=Count("distinct_id", distinct=True),
+            last_seen_at=Max("timestamp"),
+        )
+    )
+    return {
+        "event_count": values["event_count"] or 0,
+        "active_users": values["active_users"] or 0,
+        "last_seen_at": (
+            _iso(values["last_seen_at"]) if values["last_seen_at"] is not None else None
+        ),
+    }
+
+
+def _account_report_item(bounded_list, group_key):
+    if not isinstance(bounded_list, dict):
+        return None
+    return next(
+        (
+            item
+            for item in bounded_list.get("items", [])
+            if item.get("group_key") == group_key
+        ),
+        None,
+    )
+
+
+def _account_engagement_segment(engagement, group_key):
+    for segment in engagement.get("segments", []):
+        if _account_report_item(segment.get("groups"), group_key) is not None:
+            return {"key": segment["key"], "label": segment["label"]}
+    return None
+
+
+def _time_range_from_dict(value):
+    return TimeRange.create(
+        datetime.fromisoformat(value["start"]),
+        datetime.fromisoformat(value["end"]),
+    )
 
 
 def _time_buckets(period, interval):

@@ -63,6 +63,8 @@
       padding-inline: 22px;
     }
     button:disabled { cursor: wait; opacity: .65; }
+    a.account-link { color: var(--accent); text-decoration: none; }
+    a.account-link:hover { text-decoration: underline; }
     .section { margin-top: 34px; }
     .section-title { margin: 0 0 14px; font-size: 18px; }
     .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
@@ -203,6 +205,12 @@
       return shifted.toISOString().slice(0, 16);
     };
     const toIso = (value) => new Date(value).toISOString();
+    const accountLink = (groupKey) => {
+      const path = config.accountUrlTemplate.replace("__group_key__", encodeURIComponent(groupKey));
+      const params = new URLSearchParams({start: toIso(startInput.value), end: toIso(endInput.value)});
+      return `${path}?${params}`;
+    };
+    const accountAnchor = (groupKey) => `<a class="account-link" href="${escapeHtml(accountLink(groupKey))}">${escapeHtml(groupKey)}</a>`;
 
     function setDefaultPeriod() {
       if (config.initialStart && config.initialEnd) {
@@ -242,7 +250,7 @@
       const maximum = Math.max(0, ...rows.map((row) => row.value));
       if (!rows.length) return `<div class="center">No matching accounts in this period.</div>`;
       return `<div class="rows">${rows.map((row) => `<div>
-        <div class="row-meta"><span>${escapeHtml(row.group_key)}</span><strong>${formatNumber(row.value)}</strong></div>
+        <div class="row-meta"><span>${accountAnchor(row.group_key)}</span><strong>${formatNumber(row.value)}</strong></div>
         <div class="bar"><span style="width:${width(row.value, maximum)}%"></span></div>
       </div>`).join("")}</div>`;
     }
@@ -294,7 +302,7 @@
       const summaryHtml = summaryKeys.map((key) => `<div class="summary-item"><small>${escapeHtml(key.replaceAll("_", " "))}</small><strong>${formatNumber(summary[key])}</strong></div>`).join("");
       const attention = (data.accounts?.items || []).filter((account) => ["declined", "became_inactive", "dormant", "newly_active", "increased"].includes(account.status));
       const rows = attention.map((account) => `<tr>
-        <td><strong>${escapeHtml(account.group_key)}</strong></td>
+        <td><strong>${accountAnchor(account.group_key)}</strong></td>
         <td>${formatNumber(account.previous_events)}</td><td>${formatNumber(account.current_events)}</td>
         <td>${account.change_percent === null ? (account.status === "newly_active" ? "New" : "No activity") : `${account.change_percent}%`}</td>
         <td><span class="status ${escapeHtml(account.status)}">${escapeHtml(account.status.replaceAll("_", " "))}</span></td>
@@ -307,7 +315,7 @@
 
     function renderSlippingAway(data) {
       const rows = (data.groups?.items || []).map((group) => `<tr>
-        <td><strong>${escapeHtml(group.group_key)}</strong></td>
+        <td><strong>${accountAnchor(group.group_key)}</strong></td>
         <td>${escapeHtml(new Date(group.last_seen_at).toLocaleDateString())}</td>
         <td>${formatNumber(group.inactive_days)} days</td>
         <td>${formatNumber(group.prior_event_count)}</td>
@@ -321,7 +329,7 @@
     function renderSeatUtilization(data) {
       const summary = data.summary || {};
       const rows = (data.accounts?.items || []).map((account) => `<tr>
-        <td><strong>${escapeHtml(account.group_key)}</strong></td>
+        <td><strong>${accountAnchor(account.group_key)}</strong></td>
         <td>${formatNumber(account.active_seats)} / ${formatNumber(account.licensed_seats)}</td>
         <td>${account.utilization_rate}%</td>
         <td>${formatNumber(account.unused_seats)}</td>

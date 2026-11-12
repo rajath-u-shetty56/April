@@ -177,6 +177,28 @@ REPORTS = {
 }
 
 DASHBOARD_LAYOUT = {
+    "account_health": {
+        "group_type": "account",
+        "primary_behavior_key": "call_started",
+        "comparison_report_key": "account_usage_change",
+        "engagement_report_key": "account_engagement",
+        "slipping_report_key": "slipping_away_accounts",
+        "seat_report_key": "seat_utilization",
+        "feature_keys": [
+            "call_transfer",
+            "callback",
+            "supervisor_listen",
+            "supervisor_whisper",
+            "supervisor_barge",
+            "ai_call_summary",
+        ],
+        "profile_properties": [
+            "account_name",
+            "contact_center_plan",
+            "contact_center_status",
+            "segment",
+        ],
+    },
     "sections": [
         {
             "key": "product_health",

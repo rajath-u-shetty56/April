@@ -2,10 +2,12 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from django.core.management import call_command
 from rest_framework.test import APIClient
 
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
+from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.models import (
     BehaviorDefinition,
     DashboardDefinition,
@@ -181,3 +183,33 @@ def test_dashboard_demo_page_redirects_anonymous_users_to_login(api_client, proj
 
     assert response.status_code == 302
     assert response.url.startswith("/admin/login/")
+
+
+def test_staff_can_open_seeded_account_health_page(api_client, staff_user, project):
+    _seed_dashboard(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="acme",
+        properties={
+            "account_name": "Acme",
+            "contact_center_status": "active",
+            "contact_center_plan": "growth",
+            "helpdesk_licensed_agents": 4,
+        },
+    )
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/"
+        "pm_overview/accounts/acme/",
+        {
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-02-01T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.context["health"]["account"]["group_key"] == "acme"
+    assert b"Account health" in response.content
