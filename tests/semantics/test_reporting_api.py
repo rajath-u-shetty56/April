@@ -213,3 +213,6 @@ def test_staff_can_open_seeded_account_health_page(api_client, staff_user, proje
     assert response.status_code == 200
     assert response.context["health"]["account"]["group_key"] == "acme"
     assert b"Account health" in response.content
+    assert b"Entitlement status" in response.content
+    assert b"Usage tier" in response.content
+    assert b'data-timestamp="2026-01-10T00:00:00Z"' in response.content

@@ -198,6 +198,12 @@ DASHBOARD_LAYOUT = {
             "contact_center_status",
             "segment",
         ],
+        "profile_property_labels": {
+            "account_name": "Account name",
+            "contact_center_plan": "Plan",
+            "contact_center_status": "Entitlement status",
+            "segment": "Customer segment",
+        },
     },
     "sections": [
         {

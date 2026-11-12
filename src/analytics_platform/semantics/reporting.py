@@ -177,6 +177,9 @@ def execute_account_health(
     current_usage = _account_behavior_usage(
         project, behavior.condition, current_period, group_type, group_key
     )
+    selected_usage = _account_behavior_usage(
+        project, behavior.condition, period, group_type, group_key
+    )
     previous_usage = _account_behavior_usage(
         project, behavior.condition, previous_period, group_type, group_key
     )
@@ -249,6 +252,15 @@ def execute_account_health(
         for key in config.get("profile_properties", [])
         if key in profile.properties
     }
+    property_labels = config.get("profile_property_labels", {})
+    traits = [
+        {
+            "key": key,
+            "label": property_labels.get(key, key.replace("_", " ").title()),
+            "value": profile.properties.get(key),
+        }
+        for key in config.get("profile_properties", [])
+    ]
     return {
         "scope": Scope(project.pk).to_dict(),
         "period": period.as_dict(),
@@ -259,14 +271,15 @@ def execute_account_health(
             "group_type": group_type,
             "group_key": group_key,
             "properties": selected_properties,
+            "traits": traits,
         },
         "health": {"status": health_status, "reasons": reasons},
         "usage": {
             "behavior_key": behavior.key,
             "current_event_count": current_usage["event_count"],
             "previous_event_count": previous_usage["event_count"],
-            "active_users": current_usage["active_users"],
-            "last_seen_at": current_usage["last_seen_at"],
+            "active_users": selected_usage["active_users"],
+            "last_seen_at": selected_usage["last_seen_at"],
             "change_percent": comparison.get("change_percent") if comparison else None,
             "change_status": comparison.get("status") if comparison else None,
         },

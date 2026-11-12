@@ -200,6 +200,16 @@
       "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
     })[character]);
     const formatNumber = (value) => new Intl.NumberFormat().format(value ?? 0);
+    const dateFormatter = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit", month: "short", year: "numeric", timeZone: "UTC"
+    });
+    const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+      timeZone: "UTC", timeZoneName: "short"
+    });
+    const formatDate = (value) => dateFormatter.format(new Date(value));
+    const formatDateTime = (value) => dateTimeFormatter.format(new Date(value));
     const localInputValue = (date) => {
       const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
       return shifted.toISOString().slice(0, 16);
@@ -239,7 +249,7 @@
       const maximum = Math.max(0, ...rows.map((row) => row.value));
       if (!rows.length) return `<div class="center">No matching activity in this period.</div>`;
       return `<div class="chart" title="${escapeHtml(data.interval)} trend">${rows.map((row) =>
-        `<div class="chart-column" title="${escapeHtml(row.period_start)} · ${formatNumber(row.value)}">
+        `<div class="chart-column" title="${escapeHtml(formatDate(row.period_start))} · ${formatNumber(row.value)}">
           <span style="height:${width(row.value, maximum)}%"></span>
         </div>`).join("")}</div>
         <div class="metric-note">${rows.length} ${escapeHtml(data.interval)} buckets · hover for values</div>`;
@@ -276,7 +286,7 @@
       const longest = Math.max(...cohorts.map((cohort) => cohort.periods.length));
       const headers = Array.from({length: longest}, (_, index) => `<th>+${index}</th>`).join("");
       const rows = cohorts.map((cohort) => `<tr>
-        <th>${escapeHtml(new Date(cohort.cohort_start).toLocaleDateString())}<br>${formatNumber(cohort.cohort_size)} ${entityLabel}</th>
+        <th>${escapeHtml(formatDate(cohort.cohort_start))}<br>${formatNumber(cohort.cohort_size)} ${entityLabel}</th>
         ${cohort.periods.map((period) => {
           const opacity = .08 + Number(period.retention_rate) / 125;
           return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_entities ?? period.retained_groups} retained ${entityLabel}">${period.retention_rate}%</td>`;
@@ -316,7 +326,7 @@
     function renderSlippingAway(data) {
       const rows = (data.groups?.items || []).map((group) => `<tr>
         <td><strong>${accountAnchor(group.group_key)}</strong></td>
-        <td>${escapeHtml(new Date(group.last_seen_at).toLocaleDateString())}</td>
+        <td>${escapeHtml(formatDateTime(group.last_seen_at))}</td>
         <td>${formatNumber(group.inactive_days)} days</td>
         <td>${formatNumber(group.prior_event_count)}</td>
       </tr>`).join("");

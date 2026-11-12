@@ -355,10 +355,20 @@ def test_account_health_combines_usage_seats_features_and_risk(project):
     )
 
     assert result["account"]["group_key"] == "acme"
+    assert result["account"]["traits"] == [
+        {"key": "account_name", "label": "Account name", "value": None},
+        {"key": "contact_center_plan", "label": "Plan", "value": "growth"},
+        {
+            "key": "contact_center_status",
+            "label": "Entitlement status",
+            "value": "active",
+        },
+        {"key": "segment", "label": "Customer segment", "value": None},
+    ]
     assert result["health"]["status"] == "needs_attention"
     assert result["usage"]["current_event_count"] == 0
     assert result["usage"]["previous_event_count"] == 2
-    assert result["usage"]["active_users"] == 0
+    assert result["usage"]["active_users"] == 2
     assert result["seats"]["licensed_seats"] == 4
     assert result["seats"]["utilization_rate"] == 50.0
     assert {feature["key"] for feature in result["features"]} == {
