@@ -285,6 +285,7 @@
       if (!cohorts.length) return `<div class="center">No ${entityLabel} entered a cohort in this period.</div>`;
       const longest = Math.max(...cohorts.map((cohort) => cohort.periods.length));
       const headers = Array.from({length: longest}, (_, index) => `<th>+${index}</th>`).join("");
+      const cohortLabel = data.cohort_mode === "first_seen" ? "First-seen cohort" : "Active account cohort";
       const rows = cohorts.map((cohort) => `<tr>
         <th>${escapeHtml(formatDate(cohort.cohort_start))}<br>${formatNumber(cohort.cohort_size)} ${entityLabel}</th>
         ${cohort.periods.map((period) => {
@@ -293,7 +294,7 @@
         }).join("")}
       </tr>`).join("");
       return `<div class="retention-wrap"><table class="retention-table">
-        <thead><tr><th>Active cohort</th>${headers}</tr></thead><tbody>${rows}</tbody>
+        <thead><tr><th>${cohortLabel}</th>${headers}</tr></thead><tbody>${rows}</tbody>
       </table></div><div class="metric-note">Each row starts with ${entityLabel} ${data.cohort_mode === "first_seen" ? "first seen" : "active"} in that period and shows how many returned later.</div>`;
     }
 

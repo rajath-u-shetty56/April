@@ -32,3 +32,15 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
         "account_usage_change",
         "seat_utilization",
     ]
+    names = dict(
+        ReportDefinition.objects.filter(
+            project=project,
+            product_key="contact_center",
+        ).values_list("key", "name")
+    )
+    assert names["total_calls"] == "Calls initiated"
+    assert names["active_accounts"] == "Accounts with call activity"
+    assert names["active_agents"] == "Agents who initiated calls"
+    assert names["call_volume_trend"] == "Weekly calls initiated"
+    assert names["seat_utilization"] == "Licensed-agent usage"
+    assert names["account_activation_funnel"] == "Contact Center capability progression"

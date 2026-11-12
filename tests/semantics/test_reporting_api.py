@@ -215,4 +215,6 @@ def test_staff_can_open_seeded_account_health_page(api_client, staff_user, proje
     assert b"Account health" in response.content
     assert b"Entitlement status" in response.content
     assert b"Usage tier" in response.content
+    assert b"Later-window usage" in response.content
+    assert b"Feature and capability usage" in response.content
     assert b'data-timestamp="2026-01-10T00:00:00Z"' in response.content

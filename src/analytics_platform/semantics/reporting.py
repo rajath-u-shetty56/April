@@ -694,10 +694,10 @@ def _execute_engagement(project, product_key, config, period, limit):
             {"group_key": group_key, "event_count": event_count}
         )
     labels = {
-        "power": "Power accounts",
-        "active": "Active accounts",
-        "light": "Light accounts",
-        "dormant": "Dormant accounts",
+        "power": "Power usage",
+        "active": "Established usage",
+        "light": "Light usage",
+        "dormant": "No observed usage",
     }
     segments = []
     for key in ("power", "active", "light", "dormant"):

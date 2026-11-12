@@ -45,7 +45,7 @@
   <main>
     <div class="grid">
       <section class="card kpi"><h2>Health</h2><span class="status {{ health.health.status }}">{{ health.health.status|cut:"_" }}</span></section>
-      <section class="card kpi"><h2>Current usage</h2><div class="metric">{{ health.usage.current_event_count }}</div><div class="muted">core actions</div></section>
+      <section class="card kpi"><h2>Later-window usage</h2><div class="metric">{{ health.usage.current_event_count }}</div><div class="muted">core actions in the later comparison window</div></section>
       <section class="card kpi"><h2>Active agents</h2><div class="metric">{{ health.usage.active_users }}</div><div class="muted">distinct identities in the selected period</div></section>
       <section class="card kpi"><h2>Seat utilization</h2><div class="metric">{{ health.seats.utilization_rate|default:"—" }}{% if health.seats %}%{% endif %}</div><div class="muted">{{ health.seats.active_seats|default:"—" }} of {{ health.seats.licensed_seats|default:"—" }} seats</div></section>
 
@@ -55,7 +55,7 @@
           <div class="fact"><span class="muted">Earlier window</span><strong>{{ health.usage.previous_event_count }}</strong></div>
           <div class="fact"><span class="muted">Later window</span><strong>{{ health.usage.current_event_count }}</strong></div>
           <div class="fact"><span class="muted">Change</span><strong>{{ health.usage.change_percent|default:"—" }}{% if health.usage.change_percent != None %}%{% endif %}</strong></div>
-          <div class="fact"><span class="muted">Usage tier</span><strong>{{ health.engagement_segment.key|title|default:"Not classified" }}</strong></div>
+          <div class="fact"><span class="muted">Usage tier</span><strong>{{ health.engagement_segment.label|default:"Not classified" }}</strong></div>
         </div>
         <p class="muted">Last observed: {% if health.usage.last_seen_at %}<time data-timestamp="{{ health.usage.last_seen_at }}" data-format="datetime">{{ health.usage.last_seen_at }}</time>{% else %}No activity{% endif %}</p>
       </section>
@@ -70,8 +70,8 @@
       </section>
 
       <section class="card wide">
-        <h2>Feature adoption</h2>
-        <table><thead><tr><th>Feature</th><th>Adopted</th><th>Uses</th><th>Active agents</th><th>Last used</th></tr></thead>
+        <h2>Feature and capability usage</h2>
+        <table><thead><tr><th>Feature or capability</th><th>Observed</th><th>Occurrences</th><th>Associated agents</th><th>Last observed</th></tr></thead>
           <tbody>{% for feature in health.features %}<tr><td><strong>{{ feature.name }}</strong></td><td class="{% if feature.adopted %}yes{% else %}no{% endif %}">{% if feature.adopted %}Yes{% else %}No{% endif %}</td><td>{{ feature.event_count }}</td><td>{{ feature.active_users }}</td><td>{% if feature.last_seen_at %}<time data-timestamp="{{ feature.last_seen_at }}" data-format="datetime">{{ feature.last_seen_at }}</time>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
         </table>
       </section>

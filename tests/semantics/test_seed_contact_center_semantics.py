@@ -41,6 +41,7 @@ def test_seed_creates_published_contact_center_semantics(project):
         product_key="contact_center",
         key="active_contact_center_accounts",
     )
+    assert active_accounts.name == "Currently entitled Contact Center accounts"
     assert active_accounts.condition["all"][1]["value"] == [
         "basic",
         "growth",
@@ -52,6 +53,26 @@ def test_seed_creates_published_contact_center_semantics(project):
         product_key="contact_center",
         key="supervisor_listen",
     ).behavior.key == "supervisor_listen"
+    assert BehaviorDefinition.objects.get(
+        project=project,
+        product_key="contact_center",
+        key="call_started",
+    ).name == "Call initiated"
+    ai_summary = BehaviorDefinition.objects.get(
+        project=project,
+        product_key="contact_center",
+        key="ai_call_summary",
+    )
+    assert {
+        "path": "properties.success",
+        "operator": "equals",
+        "value": True,
+    } in ai_summary.condition["all"]
+    assert FeatureDefinition.objects.get(
+        project=project,
+        product_key="contact_center",
+        key="ai_call_summary",
+    ).name == "AI summaries successfully generated"
 
 
 @pytest.mark.django_db

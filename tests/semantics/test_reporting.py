@@ -415,6 +415,10 @@ def test_engagement_segments_include_eligible_accounts_with_no_usage(project):
     )["data"]
 
     segments = {segment["key"]: segment for segment in data["segments"]}
+    assert segments["power"]["label"] == "Power usage"
+    assert segments["active"]["label"] == "Established usage"
+    assert segments["light"]["label"] == "Light usage"
+    assert segments["dormant"]["label"] == "No observed usage"
     assert segments["power"]["groups"]["items"] == [
         {"group_key": "acme", "event_count": 2}
     ]

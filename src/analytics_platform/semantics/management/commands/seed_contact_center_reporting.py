@@ -19,9 +19,9 @@ from analytics_platform.semantics.reporting_contracts import (
 PRODUCT_KEY = "contact_center"
 
 REPORTS = {
-    "total_calls": ("Total calls", ReportType.KPI, {"behavior_key": "call_started"}),
+    "total_calls": ("Calls initiated", ReportType.KPI, {"behavior_key": "call_started"}),
     "active_accounts": (
-        "Active accounts",
+        "Accounts with call activity",
         ReportType.KPI,
         {
             "behavior_key": "call_started",
@@ -30,7 +30,7 @@ REPORTS = {
         },
     ),
     "active_agents": (
-        "Active agents",
+        "Agents who initiated calls",
         ReportType.KPI,
         {
             "behavior_key": "call_started",
@@ -38,12 +38,12 @@ REPORTS = {
         },
     ),
     "call_volume_trend": (
-        "Weekly call volume",
+        "Weekly calls initiated",
         ReportType.TREND,
         {"behavior_key": "call_started", "interval": "week"},
     ),
     "top_accounts": (
-        "Highest-volume accounts",
+        "Accounts with most initiated calls",
         ReportType.RANKING,
         {"behavior_key": "call_started", "group_type": "account", "direction": "desc"},
     ),
@@ -67,7 +67,7 @@ REPORTS = {
         },
     ),
     "account_engagement": (
-        "Account engagement segments",
+        "Account usage tiers",
         ReportType.ENGAGEMENT,
         {
             "behavior_key": "call_started",
@@ -100,7 +100,7 @@ REPORTS = {
         },
     ),
     "seat_utilization": (
-        "Active-seat utilization",
+        "Licensed-agent usage",
         ReportType.SEAT_UTILIZATION,
         {
             "behavior_key": "call_started",
@@ -150,7 +150,7 @@ REPORTS = {
         },
     ),
     "account_activation_funnel": (
-        "Account activation journey",
+        "Contact Center capability progression",
         ReportType.FUNNEL,
         {
             "group_type": "account",
@@ -218,7 +218,7 @@ DASHBOARD_LAYOUT = {
         },
         {
             "key": "activation_retention",
-            "title": "Activation and retention",
+            "title": "Progression and retention",
             "reports": [
                 "account_activation_funnel",
                 "weekly_user_retention",
@@ -228,7 +228,7 @@ DASHBOARD_LAYOUT = {
         },
         {
             "key": "power_adoption",
-            "title": "Power accounts and feature adoption",
+            "title": "Usage tiers and feature adoption",
             "reports": [
                 "account_engagement",
                 "top_accounts",
