@@ -5,7 +5,18 @@ class ReportConfigurationError(ValueError):
     """Raised when a published report or dashboard configuration is invalid."""
 
 
-REPORT_TYPES = frozenset({"kpi", "trend", "ranking", "feature_adoption", "funnel"})
+REPORT_TYPES = frozenset(
+    {
+        "kpi",
+        "trend",
+        "ranking",
+        "feature_adoption",
+        "funnel",
+        "retention",
+        "engagement",
+        "period_comparison",
+    }
+)
 METRICS = frozenset({"event_count", "distinct_id_count", "distinct_group_count"})
 
 
@@ -38,6 +49,44 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         _nonblank(config.get("feature_key"), "feature_key")
         _nonblank(config.get("audience_key"), "audience_key")
         _nonblank(config.get("group_type"), "group_type")
+        return
+    if report_type == "retention":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        _nonblank(config.get("group_type"), "group_type")
+        if config.get("interval", "week") not in {"week", "month"}:
+            raise ReportConfigurationError("Retention interval must be week or month.")
+        return
+    if report_type == "engagement":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        active_min = _positive_integer(config.get("active_min_events"), "active_min_events")
+        power_min = _positive_integer(config.get("power_min_events"), "power_min_events")
+        if power_min <= active_min:
+            raise ReportConfigurationError(
+                "power_min_events must be greater than active_min_events."
+            )
+        return
+    if report_type == "period_comparison":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        threshold = config.get("change_threshold_percent", 50)
+        if (
+            isinstance(threshold, bool)
+            or not isinstance(threshold, (int, float))
+            or not 0 < threshold <= 100
+        ):
+            raise ReportConfigurationError(
+                "change_threshold_percent must be greater than 0 and at most 100."
+            )
+        if config.get("comparison_mode", "previous_period") not in {
+            "previous_period",
+            "split_period",
+        }:
+            raise ReportConfigurationError(
+                "comparison_mode must be previous_period or split_period."
+            )
         return
 
     steps = config.get("steps")
@@ -84,4 +133,10 @@ def validate_dashboard_layout(layout: object) -> None:
 def _nonblank(value: object, name: str) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ReportConfigurationError(f"{name} must be a nonblank string.")
+    return value
+
+
+def _positive_integer(value: object, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise ReportConfigurationError(f"{name} must be a positive integer.")
     return value

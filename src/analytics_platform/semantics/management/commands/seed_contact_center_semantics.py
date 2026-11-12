@@ -49,7 +49,7 @@ AUDIENCES = {
                 {
                     "path": "group.contact_center_plan",
                     "operator": "in",
-                    "value": ["basic", "growth", "enterprise"],
+                    "value": ["basic", "growth", "pro", "enterprise"],
                 },
             ]
         },

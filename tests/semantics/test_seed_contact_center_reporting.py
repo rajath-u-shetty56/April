@@ -11,14 +11,15 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
 
     assert ReportDefinition.objects.filter(
         project=project, product_key="contact_center"
-    ).count() == 8
+    ).count() == 13
     dashboard = DashboardDefinition.objects.get(
         project=project,
         product_key="contact_center",
         key="pm_overview",
     )
     assert [section["key"] for section in dashboard.layout["sections"]] == [
-        "overview",
-        "supervisor_features",
-        "call_journey",
+        "product_health",
+        "activation_retention",
+        "power_adoption",
+        "needs_attention",
     ]

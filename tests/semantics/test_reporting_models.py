@@ -57,6 +57,55 @@ def test_draft_report_can_hold_incomplete_configuration(project):
     report.full_clean()
 
 
+@pytest.mark.parametrize(
+    ("report_type", "configuration"),
+    [
+        (
+            ReportType.RETENTION,
+            {"behavior_key": "calls", "group_type": "account", "interval": "quarter"},
+        ),
+        (
+            ReportType.ENGAGEMENT,
+            {
+                "behavior_key": "calls",
+                "audience_key": "customers",
+                "group_type": "account",
+                "active_min_events": 20,
+                "power_min_events": 10,
+            },
+        ),
+        (
+            ReportType.PERIOD_COMPARISON,
+            {
+                "behavior_key": "calls",
+                "audience_key": "customers",
+                "group_type": "account",
+                "change_threshold_percent": 0,
+            },
+        ),
+    ],
+)
+def test_published_saas_reports_reject_invalid_configuration(
+    project,
+    report_type,
+    configuration,
+):
+    report = ReportDefinition(
+        project=project,
+        product_key="contact_center",
+        key=f"invalid-{report_type}",
+        name="Invalid report",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=report_type,
+        configuration=configuration,
+    )
+
+    with pytest.raises(ValidationError) as error:
+        report.full_clean()
+
+    assert "configuration" in error.value.message_dict
+
+
 def test_published_dashboard_requires_sections_with_report_keys(project):
     dashboard = DashboardDefinition(
         project=project,

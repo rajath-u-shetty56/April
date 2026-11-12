@@ -76,6 +76,7 @@
       box-shadow: var(--shadow);
     }
     .card.kpi { grid-column: span 3; }
+    .card.wide { grid-column: span 12; }
     .card-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
     .card h3 { margin: 0; font-size: 15px; }
     .tag {
@@ -130,6 +131,30 @@
     .funnel-step { margin-top: 14px; }
     .funnel-step .bar { height: 18px; }
     .funnel-step .bar > span { background: linear-gradient(90deg, #635bff, #8c85ff); }
+    .segment-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 18px; }
+    .segment {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px;
+      background: #fafbfe;
+    }
+    .segment strong { display: block; font-size: 26px; margin: 3px 0; }
+    .segment small { color: var(--muted); }
+    .account-list { margin-top: 10px; color: var(--muted); font-size: 12px; }
+    .retention-wrap { overflow-x: auto; margin-top: 18px; }
+    .retention-table { border-collapse: separate; border-spacing: 4px; min-width: 620px; width: 100%; }
+    .retention-table th { color: var(--muted); font-size: 11px; font-weight: 600; text-align: left; }
+    .retention-table td { min-width: 54px; height: 36px; border-radius: 6px; text-align: center; font-size: 11px; }
+    .heat { color: #23204f; font-weight: 700; }
+    .summary-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 18px; }
+    .summary-item { border-radius: 9px; padding: 11px; background: #f5f6fa; }
+    .summary-item strong { display: block; font-size: 20px; }
+    .attention-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    .attention-table th, .attention-table td { padding: 9px; border-bottom: 1px solid var(--line); text-align: left; }
+    .attention-table th { color: var(--muted); font-size: 11px; }
+    .status { display: inline-block; border-radius: 99px; padding: 3px 8px; background: #eef0f5; font-size: 11px; }
+    .status.declined, .status.became_inactive { color: #a33434; background: #fff0f0; }
+    .status.increased, .status.newly_active { color: #167353; background: #eaf8f2; }
     .message {
       border: 1px dashed #cfd4de;
       border-radius: 14px;
@@ -142,6 +167,7 @@
     @media (max-width: 840px) {
       .filters { grid-template-columns: 1fr; }
       .card, .card.kpi { grid-column: span 12; }
+      .segment-grid, .summary-grid { grid-template-columns: repeat(2, 1fr); }
     }
   </style>
 </head>
@@ -235,6 +261,49 @@
       </div>`).join("")}</div>`;
     }
 
+    function renderRetention(data) {
+      const cohorts = data.cohorts?.items || [];
+      if (!cohorts.length) return `<div class="center">No account activity was observed.</div>`;
+      const longest = Math.max(...cohorts.map((cohort) => cohort.periods.length));
+      const headers = Array.from({length: longest}, (_, index) => `<th>+${index}</th>`).join("");
+      const rows = cohorts.map((cohort) => `<tr>
+        <th>${escapeHtml(new Date(cohort.cohort_start).toLocaleDateString())}<br>${formatNumber(cohort.cohort_size)} accounts</th>
+        ${cohort.periods.map((period) => {
+          const opacity = .08 + Number(period.retention_rate) / 125;
+          return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_groups} retained accounts">${period.retention_rate}%</td>`;
+        }).join("")}
+      </tr>`).join("");
+      return `<div class="retention-wrap"><table class="retention-table">
+        <thead><tr><th>Active cohort</th>${headers}</tr></thead><tbody>${rows}</tbody>
+      </table></div><div class="metric-note">Each row starts with accounts active in that period and shows how many returned later.</div>`;
+    }
+
+    function renderEngagement(data) {
+      return `<div class="segment-grid">${(data.segments || []).map((segment) => {
+        const names = (segment.groups?.items || []).slice(0, 4).map((item) => escapeHtml(item.group_key)).join(", ");
+        return `<div class="segment"><small>${escapeHtml(segment.label)}</small><strong>${formatNumber(segment.count)}</strong>
+          <div class="account-list">${names || "No accounts"}</div></div>`;
+      }).join("")}</div>
+      <div class="metric-note">Power: ${data.thresholds.power_min_events}+ events · Active: ${data.thresholds.active_min_events}+ events in this period.</div>`;
+    }
+
+    function renderComparison(data) {
+      const summary = data.summary || {};
+      const summaryKeys = ["newly_active", "increased", "steady", "declined", "became_inactive", "dormant"];
+      const summaryHtml = summaryKeys.map((key) => `<div class="summary-item"><small>${escapeHtml(key.replaceAll("_", " "))}</small><strong>${formatNumber(summary[key])}</strong></div>`).join("");
+      const attention = (data.accounts?.items || []).filter((account) => ["declined", "became_inactive", "dormant", "newly_active", "increased"].includes(account.status));
+      const rows = attention.map((account) => `<tr>
+        <td><strong>${escapeHtml(account.group_key)}</strong></td>
+        <td>${formatNumber(account.previous_events)}</td><td>${formatNumber(account.current_events)}</td>
+        <td>${account.change_percent === null ? (account.status === "newly_active" ? "New" : "No activity") : `${account.change_percent}%`}</td>
+        <td><span class="status ${escapeHtml(account.status)}">${escapeHtml(account.status.replaceAll("_", " "))}</span></td>
+      </tr>`).join("");
+      return `<div class="summary-grid">${summaryHtml}</div>
+        <table class="attention-table"><thead><tr><th>Account</th><th>Earlier</th><th>Later</th><th>Change</th><th>Signal</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5" class="center">No material changes detected.</td></tr>`}</tbody></table>
+        <div class="metric-note">Observed usage signals only. They do not establish churn or cancellation.</div>`;
+    }
+
     function renderReport(result) {
       const type = result.report.type;
       const renderers = {
@@ -243,9 +312,13 @@
         ranking: renderRanking,
         feature_adoption: renderAdoption,
         funnel: renderFunnel,
+        retention: renderRetention,
+        engagement: renderEngagement,
+        period_comparison: renderComparison,
       };
       const body = renderers[type] ? renderers[type](result.data) : `<pre>${escapeHtml(JSON.stringify(result.data, null, 2))}</pre>`;
-      return `<article class="card ${type === "kpi" ? "kpi" : ""}">
+      const wide = ["retention", "engagement", "period_comparison"].includes(type);
+      return `<article class="card ${type === "kpi" ? "kpi" : ""} ${wide ? "wide" : ""}">
         <div class="card-head"><h3>${escapeHtml(result.report.name)}</h3><span class="tag">${escapeHtml(type.replaceAll("_", " "))}</span></div>
         ${body}
       </article>`;

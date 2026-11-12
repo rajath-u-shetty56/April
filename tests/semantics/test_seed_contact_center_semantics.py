@@ -36,6 +36,17 @@ def test_seed_creates_published_contact_center_semantics(project):
         key="supervisor_assistance",
     )
     assert len(assistance.condition["all"][1]["any"]) == 3
+    active_accounts = AudienceDefinition.objects.get(
+        project=project,
+        product_key="contact_center",
+        key="active_contact_center_accounts",
+    )
+    assert active_accounts.condition["all"][1]["value"] == [
+        "basic",
+        "growth",
+        "pro",
+        "enterprise",
+    ]
     assert FeatureDefinition.objects.get(
         project=project,
         product_key="contact_center",

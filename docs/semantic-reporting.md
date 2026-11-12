@@ -12,6 +12,11 @@ types.
 - `ranking`: accounts or another group type ordered by behavior usage.
 - `feature_adoption`: eligible groups versus groups that used a feature.
 - `funnel`: ordered correlated event steps using the existing funnel engine.
+- `retention`: periodic active-group cohorts and the percentage seen again in later periods.
+- `engagement`: eligible groups classified as power, active, light, or dormant from configured
+  behavior thresholds.
+- `period_comparison`: group usage changes between two equal windows, including newly active,
+  declined, and inactive signals.
 
 Published reports are validated before use. Definitions are resolved by project
 and product, with project-wide definitions as a fallback. Results are calculated
@@ -45,8 +50,16 @@ The staff-only demo page is available at:
 /demo/projects/{project_id}/products/{product_key}/dashboards/{dashboard_key}/
 ```
 
-It is a generic renderer for the five supported report types. It does not contain
-Contact Center queries or mock metric values in the frontend.
+It is a generic renderer for the supported report types. It does not contain
+Contact Center queries or mock metric values in the frontend. The Contact Center
+configuration currently presents four sections: product health, activation and
+retention, power accounts and feature adoption, and accounts needing attention.
+
+Retention is activity retention, not subscription retention: each row begins with
+groups active in one interval and measures which of those exact group keys appear
+again later. Engagement and comparison reports use the configured audience's
+current group-profile state. Usage-change signals do not establish churn,
+cancellation, or causation.
 
 ## MCP tools
 
@@ -58,7 +71,7 @@ metrics as the UI instead of maintaining another set of analytics calculations.
 ## Current boundary
 
 There is no remote end-user authentication model or final customer-facing
-frontend yet. Retention, anomaly detection, notifications, and
-historical audience denominators remain separate future phases. Dashboard reports
+frontend yet. Automated anomaly detection, notifications, and historical audience
+denominators remain separate future phases. Dashboard reports
 are calculated synchronously on each request; caching and background materialization
 have not been introduced for the demo.

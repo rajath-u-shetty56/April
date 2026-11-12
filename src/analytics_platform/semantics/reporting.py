@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from django.db.models import Count
 from django.db.models.fields.json import KeyTextTransform
@@ -16,13 +16,17 @@ from analytics_platform.analytics.contracts import (
 from analytics_platform.analytics.group_queries import analyze_group_funnel
 from analytics_platform.catalog.models import Project
 from analytics_platform.events.models import Event
+from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.models import (
     DashboardDefinition,
     ReportDefinition,
     ReportType,
     SemanticDefinitionStatus,
 )
-from analytics_platform.semantics.query_compiler import apply_event_condition
+from analytics_platform.semantics.query_compiler import (
+    apply_event_condition,
+    apply_group_condition,
+)
 from analytics_platform.semantics.reporting_contracts import (
     ReportConfigurationError,
     validate_dashboard_layout,
@@ -31,8 +35,11 @@ from analytics_platform.semantics.reporting_contracts import (
 from analytics_platform.semantics.services import (
     analyze_feature_adoption,
     query_behavior_usage,
+    resolve_audience,
     resolve_behavior,
 )
+
+MAX_REPORT_GROUPS = 20_000
 
 
 def execute_report(
@@ -66,7 +73,7 @@ def execute_report(
             group_type=config["group_type"],
             limit=limit,
         ).to_dict()
-    else:
+    elif report.report_type == ReportType.FUNNEL:
         data = analyze_group_funnel(
             project,
             group_type=config.get("group_type"),
@@ -76,6 +83,12 @@ def execute_report(
             correlation=config["correlation"],
             group_filters=config.get("group_filters", ()),
         )
+    elif report.report_type == ReportType.RETENTION:
+        data = _execute_retention(project, product_key, config, period, limit)
+    elif report.report_type == ReportType.ENGAGEMENT:
+        data = _execute_engagement(project, product_key, config, period, limit)
+    else:
+        data = _execute_period_comparison(project, product_key, config, period, limit)
     return {
         "scope": Scope(project.pk).to_dict(),
         "period": period.as_dict(),
@@ -255,6 +268,310 @@ def _execute_ranking(project, product_key, config, period, limit):
             total_count=total_count,
         ).to_dict(),
     }
+
+
+def _execute_retention(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    interval = config.get("interval", "week")
+    bucket_expression = {
+        "week": TruncWeek("timestamp", tzinfo=UTC),
+        "month": TruncMonth("timestamp", tzinfo=UTC),
+    }[interval]
+    rows = (
+        _behavior_events(project, behavior.condition, period)
+        .annotate(
+            _report_group_key=KeyTextTransform(group_type, "groups"),
+            _report_bucket=bucket_expression,
+        )
+        .filter(_report_group_key__isnull=False)
+        .values("_report_bucket", "_report_group_key")
+        .distinct()
+        .order_by("_report_bucket", "_report_group_key")
+    )
+    activity_by_bucket = {bucket: set() for bucket in _time_buckets(period, interval)}
+    for row in rows:
+        activity_by_bucket.setdefault(row["_report_bucket"], set()).add(
+            row["_report_group_key"]
+        )
+    buckets = sorted(activity_by_bucket)
+    cohorts = []
+    for index, cohort_start in enumerate(buckets):
+        cohort = activity_by_bucket[cohort_start]
+        if not cohort:
+            continue
+        periods = []
+        for offset, activity_start in enumerate(buckets[index:]):
+            retained = len(cohort & activity_by_bucket[activity_start])
+            periods.append(
+                {
+                    "offset": offset,
+                    "period_start": _iso(activity_start),
+                    "retained_groups": retained,
+                    "retention_rate": round(retained * 100 / len(cohort), 2),
+                }
+            )
+        cohorts.append(
+            {
+                "cohort_start": _iso(cohort_start),
+                "cohort_size": len(cohort),
+                "periods": periods,
+            }
+        )
+    return {
+        "behavior_key": behavior.key,
+        "group_type": group_type,
+        "interval": interval,
+        "basis": "groups_active_in_each_period_and_seen_again_in_later_periods",
+        "cohorts": BoundedList.from_items(
+            cohorts,
+            limit=limit,
+            total_count=len(cohorts),
+        ).to_dict(),
+    }
+
+
+def _execute_engagement(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    eligible_keys, audience = _eligible_group_keys(
+        project,
+        product_key,
+        config["audience_key"],
+        group_type,
+    )
+    counts = _group_event_counts(
+        project,
+        behavior.condition,
+        period,
+        group_type,
+        eligible_keys,
+    )
+    active_min = config["active_min_events"]
+    power_min = config["power_min_events"]
+    segment_rows = {"power": [], "active": [], "light": [], "dormant": []}
+    for group_key in eligible_keys:
+        event_count = counts.get(group_key, 0)
+        if event_count >= power_min:
+            segment = "power"
+        elif event_count >= active_min:
+            segment = "active"
+        elif event_count:
+            segment = "light"
+        else:
+            segment = "dormant"
+        segment_rows[segment].append(
+            {"group_key": group_key, "event_count": event_count}
+        )
+    labels = {
+        "power": "Power accounts",
+        "active": "Active accounts",
+        "light": "Light accounts",
+        "dormant": "Dormant accounts",
+    }
+    segments = []
+    for key in ("power", "active", "light", "dormant"):
+        items = sorted(
+            segment_rows[key],
+            key=lambda item: (-item["event_count"], item["group_key"]),
+        )
+        segments.append(
+            {
+                "key": key,
+                "label": labels[key],
+                "count": len(items),
+                "groups": BoundedList.from_items(
+                    items,
+                    limit=limit,
+                    total_count=len(items),
+                ).to_dict(),
+            }
+        )
+    return {
+        "behavior_key": behavior.key,
+        "audience_key": audience.key,
+        "group_type": group_type,
+        "state_basis": "current_group_profile",
+        "thresholds": {
+            "active_min_events": active_min,
+            "power_min_events": power_min,
+        },
+        "eligible_group_count": len(eligible_keys),
+        "segments": segments,
+    }
+
+
+def _execute_period_comparison(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    eligible_keys, audience = _eligible_group_keys(
+        project,
+        product_key,
+        config["audience_key"],
+        group_type,
+    )
+    comparison_mode = config.get("comparison_mode", "previous_period")
+    if comparison_mode == "split_period":
+        midpoint = period.start + (period.end - period.start) / 2
+        comparison_period = TimeRange.create(period.start, midpoint)
+        current_period = TimeRange.create(midpoint, period.end)
+    else:
+        duration = period.end - period.start
+        comparison_period = TimeRange.create(period.start - duration, period.start)
+        current_period = period
+    previous = _group_event_counts(
+        project,
+        behavior.condition,
+        comparison_period,
+        group_type,
+        eligible_keys,
+    )
+    current = _group_event_counts(
+        project,
+        behavior.condition,
+        current_period,
+        group_type,
+        eligible_keys,
+    )
+    threshold = float(config.get("change_threshold_percent", 50))
+    summary = {
+        "newly_active": 0,
+        "became_inactive": 0,
+        "declined": 0,
+        "increased": 0,
+        "steady": 0,
+        "dormant": 0,
+    }
+    accounts = []
+    for group_key in eligible_keys:
+        previous_events = previous.get(group_key, 0)
+        current_events = current.get(group_key, 0)
+        if previous_events == 0 and current_events == 0:
+            status = "dormant"
+            change_percent = None
+            summary["dormant"] += 1
+        elif previous_events == 0:
+            status = "newly_active"
+            change_percent = None
+            summary["newly_active"] += 1
+        elif current_events == 0:
+            status = "became_inactive"
+            change_percent = -100.0
+            summary["became_inactive"] += 1
+        else:
+            change_percent = round(
+                (current_events - previous_events) * 100 / previous_events,
+                2,
+            )
+            if change_percent <= -threshold:
+                status = "declined"
+                summary["declined"] += 1
+            elif change_percent >= threshold:
+                status = "increased"
+                summary["increased"] += 1
+            else:
+                status = "steady"
+                summary["steady"] += 1
+        accounts.append(
+            {
+                "group_key": group_key,
+                "previous_events": previous_events,
+                "current_events": current_events,
+                "change_percent": change_percent,
+                "status": status,
+            }
+        )
+    priority = {
+        "became_inactive": 0,
+        "declined": 1,
+        "newly_active": 2,
+        "increased": 3,
+        "steady": 4,
+        "dormant": 5,
+    }
+    accounts.sort(
+        key=lambda item: (
+            priority[item["status"]],
+            item["change_percent"] if item["change_percent"] is not None else 0,
+            item["group_key"],
+        )
+    )
+    return {
+        "behavior_key": behavior.key,
+        "audience_key": audience.key,
+        "group_type": group_type,
+        "state_basis": "current_group_profile",
+        "comparison_mode": comparison_mode,
+        "comparison_period": comparison_period.as_dict(),
+        "current_period": current_period.as_dict(),
+        "change_threshold_percent": threshold,
+        "summary": summary,
+        "accounts": BoundedList.from_items(
+            accounts,
+            limit=limit,
+            total_count=len(accounts),
+        ).to_dict(),
+        "interpretation": (
+            "Statuses describe observed behavior changes and do not establish churn, "
+            "cancellation, or causation."
+        ),
+    }
+
+
+def _eligible_group_keys(project, product_key, audience_key, group_type):
+    audience = resolve_audience(project, product_key, audience_key)
+    if audience.object_type != group_type:
+        raise AnalyticsInputError("audience object type does not match group_type")
+    eligible = GroupProfile.objects.filter(project=project, group_type=group_type)
+    try:
+        eligible = apply_group_condition(eligible, audience.condition)
+    except ValueError as error:
+        raise AnalyticsInputError("published audience condition cannot be queried") from error
+    total = eligible.count()
+    if total > MAX_REPORT_GROUPS:
+        raise AnalyticsInputError(
+            f"semantic reports are limited to {MAX_REPORT_GROUPS} eligible groups"
+        )
+    return list(eligible.order_by("group_key").values_list("group_key", flat=True)), audience
+
+
+def _group_event_counts(
+    project,
+    condition,
+    period,
+    group_type,
+    eligible_keys,
+):
+    rows = (
+        _behavior_events(project, condition, period)
+        .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
+        .filter(_report_group_key__in=eligible_keys)
+        .values("_report_group_key")
+        .annotate(event_count=Count("id"))
+    )
+    return {row["_report_group_key"]: row["event_count"] for row in rows}
+
+
+def _time_buckets(period, interval):
+    if interval == "week":
+        current = (period.start - timedelta(days=period.start.weekday())).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+    else:
+        current = period.start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    buckets = []
+    while current < period.end:
+        buckets.append(current)
+        if interval == "week":
+            current += timedelta(days=7)
+        elif current.month == 12:
+            current = current.replace(year=current.year + 1, month=1)
+        else:
+            current = current.replace(month=current.month + 1)
+    return buckets
 
 
 def _behavior_events(project, condition, period):

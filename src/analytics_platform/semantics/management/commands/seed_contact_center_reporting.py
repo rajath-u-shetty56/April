@@ -29,6 +29,14 @@ REPORTS = {
             "group_type": "account",
         },
     ),
+    "active_agents": (
+        "Active agents",
+        ReportType.KPI,
+        {
+            "behavior_key": "call_started",
+            "metric": "distinct_id_count",
+        },
+    ),
     "call_volume_trend": (
         "Weekly call volume",
         ReportType.TREND,
@@ -38,6 +46,37 @@ REPORTS = {
         "Highest-volume accounts",
         ReportType.RANKING,
         {"behavior_key": "call_started", "group_type": "account", "direction": "desc"},
+    ),
+    "weekly_account_retention": (
+        "Weekly account usage retention",
+        ReportType.RETENTION,
+        {
+            "behavior_key": "call_started",
+            "group_type": "account",
+            "interval": "week",
+        },
+    ),
+    "account_engagement": (
+        "Account engagement segments",
+        ReportType.ENGAGEMENT,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "active_min_events": 20,
+            "power_min_events": 80,
+        },
+    ),
+    "account_usage_change": (
+        "Accounts needing attention",
+        ReportType.PERIOD_COMPARISON,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "comparison_mode": "split_period",
+            "change_threshold_percent": 50,
+        },
     ),
     "supervisor_listen_adoption": (
         "Supervisor listen adoption",
@@ -79,28 +118,69 @@ REPORTS = {
             "correlation": {"kind": "property", "property_name": "call_id"},
         },
     ),
+    "account_activation_funnel": (
+        "Account activation journey",
+        ReportType.FUNNEL,
+        {
+            "group_type": "account",
+            "steps": [
+                {
+                    "label": "Started calling",
+                    "event": "call_initiated",
+                    "product": PRODUCT_KEY,
+                },
+                {
+                    "label": "Connected a call",
+                    "event": "call_connected",
+                    "product": PRODUCT_KEY,
+                },
+                {
+                    "label": "Used supervisor listen",
+                    "event": "listen_started",
+                    "product": PRODUCT_KEY,
+                },
+            ],
+            "correlation": {"kind": "group_key", "group_type": "account"},
+        },
+    ),
 }
 
 DASHBOARD_LAYOUT = {
     "sections": [
         {
-            "key": "overview",
-            "title": "Overview",
-            "reports": ["total_calls", "active_accounts", "call_volume_trend", "top_accounts"],
+            "key": "product_health",
+            "title": "Product health",
+            "reports": [
+                "total_calls",
+                "active_accounts",
+                "active_agents",
+                "call_volume_trend",
+            ],
         },
         {
-            "key": "supervisor_features",
-            "title": "Supervisor feature adoption",
+            "key": "activation_retention",
+            "title": "Activation and retention",
             "reports": [
+                "account_activation_funnel",
+                "weekly_account_retention",
+                "call_connection_funnel",
+            ],
+        },
+        {
+            "key": "power_adoption",
+            "title": "Power accounts and feature adoption",
+            "reports": [
+                "account_engagement",
+                "top_accounts",
                 "supervisor_listen_adoption",
                 "supervisor_whisper_adoption",
                 "supervisor_barge_adoption",
             ],
         },
         {
-            "key": "call_journey",
-            "title": "Call journey",
-            "reports": ["call_connection_funnel"],
+            "key": "needs_attention",
+            "title": "Accounts needing attention",
+            "reports": ["account_usage_change"],
         },
     ]
 }

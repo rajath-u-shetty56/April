@@ -33,6 +33,9 @@ class ReportType(models.TextChoices):
     RANKING = "ranking", "Ranking"
     FEATURE_ADOPTION = "feature_adoption", "Feature adoption"
     FUNNEL = "funnel", "Funnel"
+    RETENTION = "retention", "Retention"
+    ENGAGEMENT = "engagement", "Engagement"
+    PERIOD_COMPARISON = "period_comparison", "Period comparison"
 
 
 class BehaviorDefinition(UUIDTimeStampedModel):

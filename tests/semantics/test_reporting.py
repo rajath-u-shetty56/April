@@ -188,3 +188,110 @@ def test_execution_rejects_invalid_published_configuration(project):
             report_key="broken",
             period=_period(),
         )
+
+
+def test_retention_reports_periodic_account_returning_usage(project):
+    _seed(project)
+    _report(
+        project,
+        "retention",
+        ReportType.RETENTION,
+        {
+            "behavior_key": "call_started",
+            "group_type": "account",
+            "interval": "week",
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="retention",
+        period=_period(),
+    )["data"]
+
+    cohorts = data["cohorts"]["items"]
+    assert cohorts[0]["cohort_size"] == 1
+    assert [period["retention_rate"] for period in cohorts[0]["periods"][:2]] == [
+        100.0,
+        100.0,
+    ]
+    assert cohorts[1]["cohort_size"] == 2
+
+
+def test_engagement_segments_include_eligible_accounts_with_no_usage(project):
+    _seed(project)
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="charlie",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    _report(
+        project,
+        "engagement",
+        ReportType.ENGAGEMENT,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "active_min_events": 1,
+            "power_min_events": 2,
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="engagement",
+        period=_period(),
+    )["data"]
+
+    segments = {segment["key"]: segment for segment in data["segments"]}
+    assert segments["power"]["groups"]["items"] == [
+        {"group_key": "acme", "event_count": 2}
+    ]
+    assert segments["active"]["groups"]["items"] == [
+        {"group_key": "bravo", "event_count": 1}
+    ]
+    assert segments["dormant"]["groups"]["items"] == [
+        {"group_key": "charlie", "event_count": 0}
+    ]
+
+
+def test_period_comparison_identifies_decline_inactivity_and_dormancy(project):
+    _seed(project)
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="charlie",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 20, tzinfo=UTC))
+    _report(
+        project,
+        "usage_change",
+        ReportType.PERIOD_COMPARISON,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "comparison_mode": "split_period",
+            "change_threshold_percent": 40,
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="usage_change",
+        period=_period(),
+    )["data"]
+
+    accounts = {item["group_key"]: item for item in data["accounts"]["items"]}
+    assert accounts["acme"]["status"] == "declined"
+    assert accounts["acme"]["change_percent"] == -50.0
+    assert accounts["bravo"]["status"] == "became_inactive"
+    assert accounts["charlie"]["status"] == "dormant"
+    assert data["summary"]["declined"] == 1
+    assert data["summary"]["became_inactive"] == 1
