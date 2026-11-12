@@ -53,7 +53,13 @@ from analytics_platform.mcp_adapter.schemas import (
     GroupFunnelOutput,
     GroupStateOutput,
     GroupTransitionsOutput,
+    SemanticDashboardOutput,
+    SemanticReportingCatalogOutput,
 )
+from analytics_platform.semantics.reporting import (
+    discover_semantic_reporting as discover_semantic_reporting_service,
+)
+from analytics_platform.semantics.reporting import execute_dashboard as execute_dashboard_service
 
 logger = logging.getLogger("analytics.mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -176,6 +182,56 @@ def create_server(project_id: UUID) -> MCPServer:
                     event_definition_limit=event_definition_limit,
                     event_property_limit=event_property_limit,
                     group_property_limit=group_property_limit,
+                )
+            ),
+            project_id,
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def discover_semantic_reporting(
+        product_key: str | None = None,
+        limit: int = 50,
+    ) -> SemanticReportingCatalogOutput:
+        """Discover published, curated reports and dashboards available to the project.
+
+        An optional product key returns that product's definitions together with project-wide
+        definitions. Results contain report meaning and dashboard composition, not raw events or
+        product-specific query logic. Use this before executing an unfamiliar dashboard.
+        """
+        return _execute(
+            lambda project: SemanticReportingCatalogOutput.model_validate(
+                discover_semantic_reporting_service(
+                    project,
+                    product_key=product_key,
+                    limit=limit,
+                )
+            ),
+            project_id,
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def run_semantic_dashboard(
+        product_key: str,
+        dashboard_key: str,
+        start: str,
+        end: str,
+        limit: int = 50,
+    ) -> SemanticDashboardOutput:
+        """Execute one published semantic dashboard for an explicit half-open time window.
+
+        The result is the same ordered KPI, trend, ranking, adoption, and funnel structure used
+        by April's dashboard UI. Metric meaning comes from published semantic definitions, so the
+        model should explain the returned evidence rather than reinterpret or recalculate it.
+        """
+        period = _period(start, end)
+        return _execute(
+            lambda project: SemanticDashboardOutput.model_validate(
+                execute_dashboard_service(
+                    project,
+                    product_key=product_key,
+                    dashboard_key=dashboard_key,
+                    period=period,
+                    limit=limit,
                 )
             ),
             project_id,

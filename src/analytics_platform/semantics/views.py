@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from django.contrib.admin.views.decorators import staff_member_required
 from django.http import Http404
 from django.shortcuts import get_object_or_404, render
@@ -46,6 +48,7 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
         "dashboard-results",
         kwargs={"project_id": project.pk, "dashboard_key": dashboard.key},
     )
+    initial_period = _initial_period(request)
     return render(
         request,
         "semantics/dashboard_demo.html",
@@ -57,6 +60,22 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
                 "apiUrl": api_url,
                 "dashboardName": dashboard.name,
                 "productKey": product_key,
+                "initialStart": initial_period["start"] if initial_period else None,
+                "initialEnd": initial_period["end"] if initial_period else None,
             },
         },
     )
+
+
+def _initial_period(request):
+    start = request.GET.get("start")
+    end = request.GET.get("end")
+    if not start or not end:
+        return None
+    try:
+        return TimeRange.create(
+            datetime.fromisoformat(start),
+            datetime.fromisoformat(end),
+        ).as_dict()
+    except (AnalyticsInputError, TypeError, ValueError):
+        return None

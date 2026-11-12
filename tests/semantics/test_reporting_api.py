@@ -151,6 +151,29 @@ def test_staff_can_open_dashboard_demo_page(api_client, staff_user, project):
     )
 
 
+def test_dashboard_demo_accepts_an_initial_period_from_the_url(
+    api_client,
+    staff_user,
+    project,
+):
+    _seed_dashboard(project)
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/",
+        {
+            "start": "2026-07-05T00:00:00Z",
+            "end": "2026-09-15T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.context["dashboard_bootstrap"]["initialStart"] == (
+        "2026-07-05T00:00:00Z"
+    )
+    assert response.context["dashboard_bootstrap"]["initialEnd"] == "2026-09-15T00:00:00Z"
+
+
 def test_dashboard_demo_page_redirects_anonymous_users_to_login(api_client, project):
     response = api_client.get(
         f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/"

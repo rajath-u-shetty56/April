@@ -179,6 +179,11 @@
     const toIso = (value) => new Date(value).toISOString();
 
     function setDefaultPeriod() {
+      if (config.initialStart && config.initialEnd) {
+        startInput.value = localInputValue(new Date(config.initialStart));
+        endInput.value = localInputValue(new Date(config.initialEnd));
+        return;
+      }
       const end = new Date();
       const start = new Date(end);
       start.setUTCDate(start.getUTCDate() - 30);

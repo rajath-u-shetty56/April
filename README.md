@@ -21,11 +21,13 @@ The current implementation includes:
 - flexible event properties;
 - event, event-property, group-profile, and group-property catalogs;
 - generic event, adoption, funnel, transition, and comparison queries;
-- a local read-only MCP server; and
+- a local read-only MCP server;
+- reusable semantic report and dashboard definitions;
+- a staff-only semantic dashboard demo; and
 - one deterministic dataset that can be loaded into both April and PostHog.
 
-April does not currently provide an analytics dashboard. The validation interface is the local MCP,
-the analysis script, or direct inspection of PostgreSQL.
+The dashboard is an internal prototype rather than a production customer-facing frontend. The same
+semantic reporting service is available to both the dashboard API and the local MCP.
 
 ## Repository structure
 
@@ -239,9 +241,16 @@ A useful first verification prompt is:
 > Use `discover_analytics_catalog` and summarize the available products, events, event properties,
 > and group properties. Do not infer information that is not returned by the tool.
 
+After seeding semantic reporting, try:
+
+> Discover the Contact Center semantic dashboards, run the PM overview from July 5 through
+> September 15, 2026, and explain the returned metrics without recalculating them.
+
 The MCP exposes these generic tools:
 
 - `discover_analytics_catalog`
+- `discover_semantic_reporting`
+- `run_semantic_dashboard`
 - `query_events`
 - `analyze_group_state`
 - `query_group_activity`
@@ -343,7 +352,7 @@ uv run python manage.py seed_contact_center_reporting --project-id '<project UUI
 After signing in to Django admin as a staff user, open:
 
 ```text
-http://localhost:8000/demo/projects/<project UUID>/products/contact_center/dashboards/pm_overview/
+http://localhost:8000/demo/projects/<project UUID>/products/contact_center/dashboards/pm_overview/?start=2026-07-05T00:00:00Z&end=2026-09-15T00:00:00Z
 ```
 
 Choose a period covered by the project's events. The page calls the read-only dashboard result

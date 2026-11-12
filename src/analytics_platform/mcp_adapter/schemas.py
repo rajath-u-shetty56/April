@@ -98,6 +98,33 @@ class AnalyticsCatalogOutput(OutputModel):
     group_properties: BoundedMetadataOutput
 
 
+class SemanticReportingCatalogOutput(OutputModel):
+    scope: ScopeOutput
+    product_key: str | None
+    reports: BoundedMetadataOutput
+    dashboards: BoundedMetadataOutput
+
+
+class SemanticReportResultOutput(OutputModel):
+    scope: ScopeOutput
+    period: dict[str, str]
+    report: dict[str, str]
+    data: dict[str, Any]
+
+
+class SemanticDashboardSectionOutput(OutputModel):
+    key: str
+    title: str
+    reports: list[SemanticReportResultOutput]
+
+
+class SemanticDashboardOutput(OutputModel):
+    scope: ScopeOutput
+    period: dict[str, str]
+    dashboard: dict[str, str]
+    sections: list[SemanticDashboardSectionOutput]
+
+
 class EventQueryOutput(OutputModel):
     scope: ScopeOutput
     period: dict[str, str]

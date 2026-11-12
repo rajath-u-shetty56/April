@@ -48,10 +48,17 @@ The staff-only demo page is available at:
 It is a generic renderer for the five supported report types. It does not contain
 Contact Center queries or mock metric values in the frontend.
 
+## MCP tools
+
+`discover_semantic_reporting` lists published reports and dashboards, optionally
+for one product. `run_semantic_dashboard` executes the same `execute_dashboard()`
+service used by the HTTP endpoint. The MCP therefore receives the same ordered
+metrics as the UI instead of maintaining another set of analytics calculations.
+
 ## Current boundary
 
-There is no remote end-user authentication model, MCP reporting tool, or final
-customer-facing frontend yet. Retention, anomaly detection, notifications, and
+There is no remote end-user authentication model or final customer-facing
+frontend yet. Retention, anomaly detection, notifications, and
 historical audience denominators remain separate future phases. Dashboard reports
 are calculated synchronously on each request; caching and background materialization
 have not been introduced for the demo.

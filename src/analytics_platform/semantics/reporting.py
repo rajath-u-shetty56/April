@@ -123,6 +123,66 @@ def execute_dashboard(
     }
 
 
+def discover_semantic_reporting(
+    project: Project,
+    *,
+    product_key: str | None = None,
+    limit: int = 50,
+) -> dict[str, object]:
+    limit = validate_limit(limit)
+    if product_key is not None and (
+        not isinstance(product_key, str) or not product_key.strip()
+    ):
+        raise AnalyticsInputError("product_key must be a nonblank string when supplied")
+    reports = ReportDefinition.objects.filter(
+        project=project,
+        status=SemanticDefinitionStatus.PUBLISHED,
+    )
+    dashboards = DashboardDefinition.objects.filter(
+        project=project,
+        status=SemanticDefinitionStatus.PUBLISHED,
+    )
+    if product_key is not None:
+        reports = reports.filter(product_key__in=("", product_key))
+        dashboards = dashboards.filter(product_key__in=("", product_key))
+    report_count = reports.count()
+    dashboard_count = dashboards.count()
+    report_items = [
+        {
+            "key": report.key,
+            "name": report.name,
+            "description": report.description,
+            "product_key": report.product_key,
+            "type": report.report_type,
+        }
+        for report in reports[:limit]
+    ]
+    dashboard_items = [
+        {
+            "key": dashboard.key,
+            "name": dashboard.name,
+            "description": dashboard.description,
+            "product_key": dashboard.product_key,
+            "sections": dashboard.layout["sections"],
+        }
+        for dashboard in dashboards[:limit]
+    ]
+    return {
+        "scope": Scope(project.pk).to_dict(),
+        "product_key": product_key,
+        "reports": BoundedList.from_items(
+            report_items,
+            limit=limit,
+            total_count=report_count,
+        ).to_dict(),
+        "dashboards": BoundedList.from_items(
+            dashboard_items,
+            limit=limit,
+            total_count=dashboard_count,
+        ).to_dict(),
+    }
+
+
 def resolve_report(project: Project, product_key: str, key: str) -> ReportDefinition:
     return _resolve_definition(ReportDefinition, project, product_key, key, "report")
 

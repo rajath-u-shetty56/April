@@ -16,6 +16,13 @@ from analytics_platform.mcp_adapter.schemas import (
     GroupFunnelOutput,
 )
 from analytics_platform.mcp_adapter.server import create_server
+from analytics_platform.semantics.models import (
+    BehaviorDefinition,
+    DashboardDefinition,
+    ReportDefinition,
+    ReportType,
+    SemanticDefinitionStatus,
+)
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -175,6 +182,55 @@ def _event(project, event, timestamp, groups, properties, *, distinct_id="system
     )
 
 
+def _seed_semantic_dashboard(project):
+    BehaviorDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="call_started",
+        name="Call started",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition={
+            "all": [
+                {"path": "event", "operator": "equals", "value": "call_initiated"},
+                {
+                    "path": "properties.product",
+                    "operator": "equals",
+                    "value": "contact_center",
+                },
+            ]
+        },
+    )
+    ReportDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="total_calls",
+        name="Total calls",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=ReportType.KPI,
+        configuration={"behavior_key": "call_started"},
+    )
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="pm_overview",
+        name="Contact Center overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["total_calls"]}
+            ]
+        },
+    )
+    _event(
+        project,
+        "call_initiated",
+        "2026-01-10T00:00:00+00:00",
+        {"account": "acme"},
+        {"product": "contact_center"},
+        distinct_id="agent:1",
+    )
+
+
 @pytest.mark.anyio
 async def test_mcp_exposes_only_generic_structured_read_only_tools():
     async with Client(create_server(uuid4())) as client:
@@ -182,6 +238,8 @@ async def test_mcp_exposes_only_generic_structured_read_only_tools():
 
     expected = {
         "discover_analytics_catalog",
+        "discover_semantic_reporting",
+        "run_semantic_dashboard",
         "query_events",
         "analyze_group_state",
         "query_group_activity",
@@ -211,6 +269,43 @@ async def test_mcp_exposes_only_generic_structured_read_only_tools():
     funnel_schema = tools["analyze_group_funnel"].input_schema
     assert "state_basis" not in funnel_schema.get("required", [])
     assert "limit" not in funnel_schema.get("properties", {})
+
+
+@pytest.mark.anyio
+async def test_semantic_reporting_tools_discover_and_execute_published_dashboard(project):
+    await sync_to_async(_seed_semantic_dashboard)(project)
+
+    async with Client(create_server(project.pk)) as client:
+        discovery = await client.call_tool(
+            "discover_semantic_reporting",
+            {"product_key": "contact_center"},
+        )
+        dashboard = await client.call_tool(
+            "run_semantic_dashboard",
+            {
+                "product_key": "contact_center",
+                "dashboard_key": "pm_overview",
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-02-01T00:00:00Z",
+            },
+        )
+    await sync_to_async(connections.close_all)()
+
+    assert discovery.is_error is False, discovery.content
+    assert discovery.structured_content["dashboards"]["items"] == [
+        {
+            "key": "pm_overview",
+            "name": "Contact Center overview",
+            "description": "",
+            "product_key": "contact_center",
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["total_calls"]}
+            ],
+        }
+    ]
+    assert dashboard.is_error is False, dashboard.content
+    assert dashboard.structured_content["scope"] == {"project_id": str(project.pk)}
+    assert dashboard.structured_content["sections"][0]["reports"][0]["data"]["value"] == 1
 
 
 def test_activity_property_filter_inherits_event_and_product_from_its_rule():
