@@ -15,6 +15,8 @@ REPORT_TYPES = frozenset(
         "retention",
         "engagement",
         "period_comparison",
+        "slipping_away",
+        "seat_utilization",
     }
 )
 METRICS = frozenset({"event_count", "distinct_id_count", "distinct_group_count"})
@@ -52,7 +54,20 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         return
     if report_type == "retention":
         _nonblank(config.get("behavior_key"), "behavior_key")
-        _nonblank(config.get("group_type"), "group_type")
+        entity_kind = config.get("entity_kind", "group")
+        if entity_kind not in {"group", "distinct_id"}:
+            raise ReportConfigurationError(
+                "Retention entity_kind must be group or distinct_id."
+            )
+        if entity_kind == "group":
+            _nonblank(config.get("group_type"), "group_type")
+        if config.get("cohort_mode", "active_period") not in {
+            "active_period",
+            "first_seen",
+        }:
+            raise ReportConfigurationError(
+                "Retention cohort_mode must be active_period or first_seen."
+            )
         if config.get("interval", "week") not in {"week", "month"}:
             raise ReportConfigurationError("Retention interval must be week or month.")
         return
@@ -87,6 +102,21 @@ def validate_report_configuration(report_type: str, config: object) -> None:
             raise ReportConfigurationError(
                 "comparison_mode must be previous_period or split_period."
             )
+        return
+    if report_type == "slipping_away":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        _positive_integer(config.get("inactivity_days"), "inactivity_days")
+        _positive_integer(
+            config.get("minimum_prior_events", 1), "minimum_prior_events"
+        )
+        return
+    if report_type == "seat_utilization":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        _nonblank(config.get("licensed_seat_property"), "licensed_seat_property")
         return
 
     steps = config.get("steps")

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 
-from django.db.models import Count
+from django.db.models import Count, F, Min
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 
@@ -87,8 +87,12 @@ def execute_report(
         data = _execute_retention(project, product_key, config, period, limit)
     elif report.report_type == ReportType.ENGAGEMENT:
         data = _execute_engagement(project, product_key, config, period, limit)
-    else:
+    elif report.report_type == ReportType.PERIOD_COMPARISON:
         data = _execute_period_comparison(project, product_key, config, period, limit)
+    elif report.report_type == ReportType.SLIPPING_AWAY:
+        data = _execute_slipping_away(project, product_key, config, period, limit)
+    else:
+        data = _execute_seat_utilization(project, product_key, config, period, limit)
     return {
         "scope": Scope(project.pk).to_dict(),
         "period": period.as_dict(),
@@ -272,32 +276,61 @@ def _execute_ranking(project, product_key, config, period, limit):
 
 def _execute_retention(project, product_key, config, period, limit):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
-    group_type = config["group_type"]
+    entity_kind = config.get("entity_kind", "group")
+    cohort_mode = config.get("cohort_mode", "active_period")
+    group_type = config.get("group_type")
     interval = config.get("interval", "week")
     bucket_expression = {
         "week": TruncWeek("timestamp", tzinfo=UTC),
         "month": TruncMonth("timestamp", tzinfo=UTC),
     }[interval]
+    entity_expression = (
+        KeyTextTransform(group_type, "groups")
+        if entity_kind == "group"
+        else F("distinct_id")
+    )
+    activity_query = _behavior_events(project, behavior.condition, period).annotate(
+        _report_entity_key=entity_expression,
+        _report_bucket=bucket_expression,
+    )
+    if entity_kind == "group":
+        activity_query = activity_query.filter(_report_entity_key__isnull=False)
+    else:
+        activity_query = activity_query.exclude(_report_entity_key="")
     rows = (
-        _behavior_events(project, behavior.condition, period)
-        .annotate(
-            _report_group_key=KeyTextTransform(group_type, "groups"),
-            _report_bucket=bucket_expression,
-        )
-        .filter(_report_group_key__isnull=False)
-        .values("_report_bucket", "_report_group_key")
+        activity_query.values("_report_bucket", "_report_entity_key")
         .distinct()
-        .order_by("_report_bucket", "_report_group_key")
+        .order_by("_report_bucket", "_report_entity_key")
     )
     activity_by_bucket = {bucket: set() for bucket in _time_buckets(period, interval)}
     for row in rows:
         activity_by_bucket.setdefault(row["_report_bucket"], set()).add(
-            row["_report_group_key"]
+            row["_report_entity_key"]
         )
     buckets = sorted(activity_by_bucket)
+    if cohort_mode == "first_seen":
+        first_seen_query = _behavior_events(project, behavior.condition).annotate(
+            _report_entity_key=entity_expression,
+        )
+        if entity_kind == "group":
+            first_seen_query = first_seen_query.filter(_report_entity_key__isnull=False)
+        else:
+            first_seen_query = first_seen_query.exclude(_report_entity_key="")
+        first_seen_rows = (
+            first_seen_query.values("_report_entity_key")
+            .annotate(first_seen=Min("timestamp"))
+            .filter(first_seen__gte=period.start, first_seen__lt=period.end)
+        )
+        cohorts_by_bucket = {bucket: set() for bucket in buckets}
+        for row in first_seen_rows:
+            cohorts_by_bucket.setdefault(
+                _bucket_start(row["first_seen"], interval), set()
+            ).add(row["_report_entity_key"])
+    else:
+        cohorts_by_bucket = activity_by_bucket
     cohorts = []
     for index, cohort_start in enumerate(buckets):
-        cohort = activity_by_bucket[cohort_start]
+        cohort = cohorts_by_bucket.get(cohort_start, set())
         if not cohort:
             continue
         periods = []
@@ -308,6 +341,7 @@ def _execute_retention(project, product_key, config, period, limit):
                     "offset": offset,
                     "period_start": _iso(activity_start),
                     "retained_groups": retained,
+                    "retained_entities": retained,
                     "retention_rate": round(retained * 100 / len(cohort), 2),
                 }
             )
@@ -320,13 +354,156 @@ def _execute_retention(project, product_key, config, period, limit):
         )
     return {
         "behavior_key": behavior.key,
+        "entity_kind": entity_kind,
+        "cohort_mode": cohort_mode,
         "group_type": group_type,
         "interval": interval,
-        "basis": "groups_active_in_each_period_and_seen_again_in_later_periods",
+        "basis": (
+            "entities_first_seen_in_each_period_and_seen_again_later"
+            if cohort_mode == "first_seen"
+            else "entities_active_in_each_period_and_seen_again_later"
+        ),
         "cohorts": BoundedList.from_items(
             cohorts,
             limit=limit,
             total_count=len(cohorts),
+        ).to_dict(),
+    }
+
+
+def _execute_slipping_away(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    eligible_keys, audience = _eligible_group_keys(
+        project,
+        product_key,
+        config["audience_key"],
+        group_type,
+    )
+    inactivity_days = config["inactivity_days"]
+    minimum_prior_events = config.get("minimum_prior_events", 1)
+    inactivity_cutoff = period.end - timedelta(days=inactivity_days)
+    rows = (
+        _behavior_events(project, behavior.condition, period)
+        .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
+        .filter(_report_group_key__in=eligible_keys)
+        .values("_report_group_key", "timestamp")
+        .order_by("_report_group_key", "timestamp")
+    )
+    activity = {
+        key: {"prior": 0, "recent": 0, "last_seen": None}
+        for key in eligible_keys
+    }
+    for row in rows:
+        values = activity[row["_report_group_key"]]
+        if row["timestamp"] < inactivity_cutoff:
+            values["prior"] += 1
+        else:
+            values["recent"] += 1
+        values["last_seen"] = row["timestamp"]
+    slipping = []
+    for group_key, values in activity.items():
+        if values["prior"] < minimum_prior_events or values["recent"]:
+            continue
+        last_seen = values["last_seen"]
+        slipping.append(
+            {
+                "group_key": group_key,
+                "last_seen_at": _iso(last_seen),
+                "inactive_days": (period.end - last_seen).days,
+                "prior_event_count": values["prior"],
+                "recent_event_count": values["recent"],
+            }
+        )
+    slipping.sort(key=lambda item: (-item["inactive_days"], item["group_key"]))
+    return {
+        "behavior_key": behavior.key,
+        "audience_key": audience.key,
+        "group_type": group_type,
+        "state_basis": "current_group_profile",
+        "inactivity_days": inactivity_days,
+        "minimum_prior_events": minimum_prior_events,
+        "inactivity_cutoff": _iso(inactivity_cutoff),
+        "slipping_group_count": len(slipping),
+        "groups": BoundedList.from_items(
+            slipping,
+            limit=limit,
+            total_count=len(slipping),
+        ).to_dict(),
+        "interpretation": (
+            "Observed inactivity indicates behavioral risk only; it does not establish "
+            "subscription churn or cancellation."
+        ),
+    }
+
+
+def _execute_seat_utilization(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    eligible_keys, audience = _eligible_group_keys(
+        project,
+        product_key,
+        config["audience_key"],
+        group_type,
+    )
+    licensed_property = config["licensed_seat_property"]
+    active_rows = (
+        _behavior_events(project, behavior.condition, period)
+        .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
+        .filter(_report_group_key__in=eligible_keys)
+        .values("_report_group_key")
+        .annotate(active_seats=Count("distinct_id", distinct=True))
+    )
+    active_by_group = {
+        row["_report_group_key"]: row["active_seats"] for row in active_rows
+    }
+    profiles = GroupProfile.objects.filter(
+        project=project,
+        group_type=group_type,
+        group_key__in=eligible_keys,
+    ).values("group_key", "properties")
+    accounts = []
+    missing = 0
+    for profile in profiles:
+        licensed = profile["properties"].get(licensed_property)
+        if isinstance(licensed, bool) or not isinstance(licensed, (int, float)) or licensed < 0:
+            missing += 1
+            continue
+        licensed = int(licensed)
+        active = active_by_group.get(profile["group_key"], 0)
+        accounts.append(
+            {
+                "group_key": profile["group_key"],
+                "licensed_seats": licensed,
+                "active_seats": active,
+                "unused_seats": max(licensed - active, 0),
+                "utilization_rate": round(active * 100 / licensed, 2) if licensed else 0.0,
+            }
+        )
+    accounts.sort(key=lambda item: (item["utilization_rate"], item["group_key"]))
+    licensed_total = sum(item["licensed_seats"] for item in accounts)
+    active_total = sum(item["active_seats"] for item in accounts)
+    return {
+        "behavior_key": behavior.key,
+        "audience_key": audience.key,
+        "group_type": group_type,
+        "state_basis": "current_group_profile",
+        "licensed_seat_property": licensed_property,
+        "summary": {
+            "licensed_seats": licensed_total,
+            "active_seats": active_total,
+            "unused_seats": max(licensed_total - active_total, 0),
+            "utilization_rate": (
+                round(active_total * 100 / licensed_total, 2)
+                if licensed_total
+                else 0.0
+            ),
+            "accounts_with_missing_seat_data": missing,
+        },
+        "accounts": BoundedList.from_items(
+            accounts,
+            limit=limit,
+            total_count=len(accounts),
         ).to_dict(),
     }
 
@@ -574,12 +751,24 @@ def _time_buckets(period, interval):
     return buckets
 
 
-def _behavior_events(project, condition, period):
-    query = Event.objects.filter(
-        project=project,
-        timestamp__gte=period.start,
-        timestamp__lt=period.end,
-    ).exclude(event="$groupidentify")
+def _bucket_start(value, interval):
+    if interval == "week":
+        return (value - timedelta(days=value.weekday())).replace(
+            hour=0,
+            minute=0,
+            second=0,
+            microsecond=0,
+        )
+    return value.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+
+
+def _behavior_events(project, condition, period=None):
+    query = Event.objects.filter(project=project).exclude(event="$groupidentify")
+    if period is not None:
+        query = query.filter(
+            timestamp__gte=period.start,
+            timestamp__lt=period.end,
+        )
     try:
         return apply_event_condition(query, condition)
     except ValueError as error:

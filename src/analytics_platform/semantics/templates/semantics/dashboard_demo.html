@@ -263,19 +263,20 @@
 
     function renderRetention(data) {
       const cohorts = data.cohorts?.items || [];
-      if (!cohorts.length) return `<div class="center">No account activity was observed.</div>`;
+      const entityLabel = data.entity_kind === "distinct_id" ? "agents" : "accounts";
+      if (!cohorts.length) return `<div class="center">No ${entityLabel} entered a cohort in this period.</div>`;
       const longest = Math.max(...cohorts.map((cohort) => cohort.periods.length));
       const headers = Array.from({length: longest}, (_, index) => `<th>+${index}</th>`).join("");
       const rows = cohorts.map((cohort) => `<tr>
-        <th>${escapeHtml(new Date(cohort.cohort_start).toLocaleDateString())}<br>${formatNumber(cohort.cohort_size)} accounts</th>
+        <th>${escapeHtml(new Date(cohort.cohort_start).toLocaleDateString())}<br>${formatNumber(cohort.cohort_size)} ${entityLabel}</th>
         ${cohort.periods.map((period) => {
           const opacity = .08 + Number(period.retention_rate) / 125;
-          return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_groups} retained accounts">${period.retention_rate}%</td>`;
+          return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_entities ?? period.retained_groups} retained ${entityLabel}">${period.retention_rate}%</td>`;
         }).join("")}
       </tr>`).join("");
       return `<div class="retention-wrap"><table class="retention-table">
         <thead><tr><th>Active cohort</th>${headers}</tr></thead><tbody>${rows}</tbody>
-      </table></div><div class="metric-note">Each row starts with accounts active in that period and shows how many returned later.</div>`;
+      </table></div><div class="metric-note">Each row starts with ${entityLabel} ${data.cohort_mode === "first_seen" ? "first seen" : "active"} in that period and shows how many returned later.</div>`;
     }
 
     function renderEngagement(data) {
@@ -304,6 +305,37 @@
         <div class="metric-note">Observed usage signals only. They do not establish churn or cancellation.</div>`;
     }
 
+    function renderSlippingAway(data) {
+      const rows = (data.groups?.items || []).map((group) => `<tr>
+        <td><strong>${escapeHtml(group.group_key)}</strong></td>
+        <td>${escapeHtml(new Date(group.last_seen_at).toLocaleDateString())}</td>
+        <td>${formatNumber(group.inactive_days)} days</td>
+        <td>${formatNumber(group.prior_event_count)}</td>
+      </tr>`).join("");
+      return `<div class="metric">${formatNumber(data.slipping_group_count)}</div>
+        <div class="metric-note">Previously active accounts with no activity in the last ${formatNumber(data.inactivity_days)} days.</div>
+        <table class="attention-table"><thead><tr><th>Account</th><th>Last seen</th><th>Inactive</th><th>Earlier activity</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="4" class="center">No accounts are currently slipping away.</td></tr>`}</tbody></table>`;
+    }
+
+    function renderSeatUtilization(data) {
+      const summary = data.summary || {};
+      const rows = (data.accounts?.items || []).map((account) => `<tr>
+        <td><strong>${escapeHtml(account.group_key)}</strong></td>
+        <td>${formatNumber(account.active_seats)} / ${formatNumber(account.licensed_seats)}</td>
+        <td>${account.utilization_rate}%</td>
+        <td>${formatNumber(account.unused_seats)}</td>
+      </tr>`).join("");
+      return `<div class="summary-grid">
+        <div class="summary-item"><small>Utilization</small><strong>${summary.utilization_rate ?? 0}%</strong></div>
+        <div class="summary-item"><small>Active seats</small><strong>${formatNumber(summary.active_seats)}</strong></div>
+        <div class="summary-item"><small>Licensed seats</small><strong>${formatNumber(summary.licensed_seats)}</strong></div>
+        <div class="summary-item"><small>Unused seats</small><strong>${formatNumber(summary.unused_seats)}</strong></div>
+      </div><table class="attention-table"><thead><tr><th>Account</th><th>Active / licensed</th><th>Utilization</th><th>Unused</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="center">No licensed-seat data is available.</td></tr>`}</tbody></table>
+      <div class="metric-note">${formatNumber(summary.accounts_with_missing_seat_data)} eligible accounts are missing seat data.</div>`;
+    }
+
     function renderReport(result) {
       const type = result.report.type;
       const renderers = {
@@ -315,9 +347,11 @@
         retention: renderRetention,
         engagement: renderEngagement,
         period_comparison: renderComparison,
+        slipping_away: renderSlippingAway,
+        seat_utilization: renderSeatUtilization,
       };
       const body = renderers[type] ? renderers[type](result.data) : `<pre>${escapeHtml(JSON.stringify(result.data, null, 2))}</pre>`;
-      const wide = ["retention", "engagement", "period_comparison"].includes(type);
+      const wide = ["retention", "engagement", "period_comparison", "slipping_away", "seat_utilization"].includes(type);
       return `<article class="card ${type === "kpi" ? "kpi" : ""} ${wide ? "wide" : ""}">
         <div class="card-head"><h3>${escapeHtml(result.report.name)}</h3><span class="tag">${escapeHtml(type.replaceAll("_", " "))}</span></div>
         ${body}

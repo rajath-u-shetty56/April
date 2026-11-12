@@ -61,13 +61,21 @@ def _seed(project):
         project=project,
         group_type="account",
         group_key="acme",
-        properties={"contact_center_status": "active", "contact_center_plan": "growth"},
+        properties={
+            "contact_center_status": "active",
+            "contact_center_plan": "growth",
+            "helpdesk_licensed_agents": 4,
+        },
     )
     GroupProfile.objects.create(
         project=project,
         group_type="account",
         group_key="bravo",
-        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+        properties={
+            "contact_center_status": "active",
+            "contact_center_plan": "basic",
+            "helpdesk_licensed_agents": 5,
+        },
     )
     _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 5, tzinfo=UTC))
     _event(project, "call_initiated", "agent:2", "acme", datetime(2026, 1, 12, tzinfo=UTC))
@@ -217,6 +225,117 @@ def test_retention_reports_periodic_account_returning_usage(project):
         100.0,
     ]
     assert cohorts[1]["cohort_size"] == 2
+
+
+def test_retention_can_cohort_users_by_first_behavior(project):
+    _seed(project)
+    _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 13, tzinfo=UTC))
+    _report(
+        project,
+        "user_retention",
+        ReportType.RETENTION,
+        {
+            "behavior_key": "call_started",
+            "entity_kind": "distinct_id",
+            "cohort_mode": "first_seen",
+            "interval": "week",
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="user_retention",
+        period=_period(),
+    )["data"]
+
+    cohorts = data["cohorts"]["items"]
+    assert data["entity_kind"] == "distinct_id"
+    assert data["cohort_mode"] == "first_seen"
+    assert cohorts[0]["cohort_size"] == 1
+    assert cohorts[0]["periods"][1]["retained_entities"] == 1
+    assert cohorts[0]["periods"][1]["retention_rate"] == 100.0
+
+
+def test_slipping_away_requires_prior_value_and_recent_inactivity(project):
+    _seed(project)
+    _event(project, "call_initiated", "agent:4", "acme", datetime(2026, 1, 25, tzinfo=UTC))
+    _report(
+        project,
+        "slipping",
+        ReportType.SLIPPING_AWAY,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "inactivity_days": 14,
+            "minimum_prior_events": 1,
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="slipping",
+        period=_period(),
+    )["data"]
+
+    assert data["slipping_group_count"] == 1
+    assert data["groups"]["items"] == [
+        {
+            "group_key": "bravo",
+            "last_seen_at": "2026-01-12T00:00:00Z",
+            "inactive_days": 20,
+            "prior_event_count": 1,
+            "recent_event_count": 0,
+        }
+    ]
+
+
+def test_seat_utilization_compares_active_users_with_licensed_seats(project):
+    _seed(project)
+    _report(
+        project,
+        "seat_utilization",
+        ReportType.SEAT_UTILIZATION,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "licensed_seat_property": "helpdesk_licensed_agents",
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="seat_utilization",
+        period=_period(),
+    )["data"]
+
+    assert data["summary"] == {
+        "licensed_seats": 9,
+        "active_seats": 3,
+        "unused_seats": 6,
+        "utilization_rate": 33.33,
+        "accounts_with_missing_seat_data": 0,
+    }
+    assert data["accounts"]["items"] == [
+        {
+            "group_key": "bravo",
+            "licensed_seats": 5,
+            "active_seats": 1,
+            "unused_seats": 4,
+            "utilization_rate": 20.0,
+        },
+        {
+            "group_key": "acme",
+            "licensed_seats": 4,
+            "active_seats": 2,
+            "unused_seats": 2,
+            "utilization_rate": 50.0,
+        },
+    ]
 
 
 def test_engagement_segments_include_eligible_accounts_with_no_usage(project):

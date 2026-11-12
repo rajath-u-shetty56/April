@@ -12,11 +12,14 @@ types.
 - `ranking`: accounts or another group type ordered by behavior usage.
 - `feature_adoption`: eligible groups versus groups that used a feature.
 - `funnel`: ordered correlated event steps using the existing funnel engine.
-- `retention`: periodic active-group cohorts and the percentage seen again in later periods.
+- `retention`: periodic account activity cohorts or first-seen user cohorts and the percentage
+  seen again in later periods.
 - `engagement`: eligible groups classified as power, active, light, or dormant from configured
   behavior thresholds.
 - `period_comparison`: group usage changes between two equal windows, including newly active,
   declined, and inactive signals.
+- `slipping_away`: eligible groups with meaningful earlier activity but no recent activity.
+- `seat_utilization`: distinct active users compared with a licensed-seat group property.
 
 Published reports are validated before use. Definitions are resolved by project
 and product, with project-wide definitions as a fallback. Results are calculated
@@ -55,10 +58,11 @@ Contact Center queries or mock metric values in the frontend. The Contact Center
 configuration currently presents four sections: product health, activation and
 retention, power accounts and feature adoption, and accounts needing attention.
 
-Retention is activity retention, not subscription retention: each row begins with
-groups active in one interval and measures which of those exact group keys appear
-again later. Engagement and comparison reports use the configured audience's
-current group-profile state. Usage-change signals do not establish churn,
+Account retention starts with groups active in one interval. User retention starts
+with users when they first perform the configured behavior. Both measure whether the
+same identifiers appear again later; neither is subscription retention. Engagement,
+slipping-away, seat-utilization, and comparison reports use the configured audience's
+current group-profile state. Behavioral risk signals do not establish churn,
 cancellation, or causation.
 
 ## MCP tools

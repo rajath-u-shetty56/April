@@ -83,6 +83,25 @@ def test_draft_report_can_hold_incomplete_configuration(project):
                 "change_threshold_percent": 0,
             },
         ),
+        (
+            ReportType.SLIPPING_AWAY,
+            {
+                "behavior_key": "calls",
+                "audience_key": "customers",
+                "group_type": "account",
+                "inactivity_days": 0,
+                "minimum_prior_events": 1,
+            },
+        ),
+        (
+            ReportType.SEAT_UTILIZATION,
+            {
+                "behavior_key": "calls",
+                "audience_key": "customers",
+                "group_type": "account",
+                "licensed_seat_property": "",
+            },
+        ),
     ],
 )
 def test_published_saas_reports_reject_invalid_configuration(

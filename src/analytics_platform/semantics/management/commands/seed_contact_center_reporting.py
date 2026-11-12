@@ -56,6 +56,16 @@ REPORTS = {
             "interval": "week",
         },
     ),
+    "weekly_user_retention": (
+        "Weekly agent retention",
+        ReportType.RETENTION,
+        {
+            "behavior_key": "call_started",
+            "entity_kind": "distinct_id",
+            "cohort_mode": "first_seen",
+            "interval": "week",
+        },
+    ),
     "account_engagement": (
         "Account engagement segments",
         ReportType.ENGAGEMENT,
@@ -76,6 +86,27 @@ REPORTS = {
             "group_type": "account",
             "comparison_mode": "split_period",
             "change_threshold_percent": 50,
+        },
+    ),
+    "slipping_away_accounts": (
+        "Accounts slipping away",
+        ReportType.SLIPPING_AWAY,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "inactivity_days": 7,
+            "minimum_prior_events": 5,
+        },
+    ),
+    "seat_utilization": (
+        "Active-seat utilization",
+        ReportType.SEAT_UTILIZATION,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "licensed_seat_property": "helpdesk_licensed_agents",
         },
     ),
     "supervisor_listen_adoption": (
@@ -162,6 +193,7 @@ DASHBOARD_LAYOUT = {
             "title": "Activation and retention",
             "reports": [
                 "account_activation_funnel",
+                "weekly_user_retention",
                 "weekly_account_retention",
                 "call_connection_funnel",
             ],
@@ -180,7 +212,11 @@ DASHBOARD_LAYOUT = {
         {
             "key": "needs_attention",
             "title": "Accounts needing attention",
-            "reports": ["account_usage_change"],
+            "reports": [
+                "slipping_away_accounts",
+                "account_usage_change",
+                "seat_utilization",
+            ],
         },
     ]
 }
