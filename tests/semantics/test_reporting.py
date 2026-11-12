@@ -1,0 +1,190 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from django.core.management import call_command
+
+from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
+from analytics_platform.event_catalog.models import EventDefinition
+from analytics_platform.events.models import Event
+from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics.models import (
+    DashboardDefinition,
+    ReportDefinition,
+    ReportType,
+    SemanticDefinitionStatus,
+)
+from analytics_platform.semantics.reporting import execute_dashboard, execute_report
+
+pytestmark = pytest.mark.django_db
+
+
+def _period():
+    return TimeRange.create(
+        datetime(2026, 1, 1, tzinfo=UTC),
+        datetime(2026, 2, 1, tzinfo=UTC),
+    )
+
+
+def _event(project, name, actor, account, timestamp):
+    EventDefinition.objects.get_or_create(
+        project=project,
+        product_key="contact_center",
+        name=name,
+    )
+    return Event.objects.create(
+        project=project,
+        uuid=uuid4(),
+        event=name,
+        distinct_id=actor,
+        timestamp=timestamp,
+        groups={"account": account},
+        properties={"product": "contact_center"},
+    )
+
+
+def _report(project, key, report_type, configuration):
+    return ReportDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key=key,
+        name=key.replace("_", " ").title(),
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=report_type,
+        configuration=configuration,
+    )
+
+
+def _seed(project):
+    call_command("seed_contact_center_semantics", project_id=str(project.id))
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="acme",
+        properties={"contact_center_status": "active", "contact_center_plan": "growth"},
+    )
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="bravo",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 5, tzinfo=UTC))
+    _event(project, "call_initiated", "agent:2", "acme", datetime(2026, 1, 12, tzinfo=UTC))
+    _event(project, "call_initiated", "agent:3", "bravo", datetime(2026, 1, 12, tzinfo=UTC))
+    _event(project, "listen_started", "agent:1", "acme", datetime(2026, 1, 12, tzinfo=UTC))
+
+
+def test_kpi_trend_ranking_and_adoption_reports(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    _report(
+        project,
+        "weekly_calls",
+        ReportType.TREND,
+        {"behavior_key": "call_started", "interval": "week"},
+    )
+    _report(
+        project,
+        "top_accounts",
+        ReportType.RANKING,
+        {"behavior_key": "call_started", "group_type": "account"},
+    )
+    _report(
+        project,
+        "listen_adoption",
+        ReportType.FEATURE_ADOPTION,
+        {
+            "feature_key": "supervisor_listen",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+        },
+    )
+
+    assert execute_report(
+        project, product_key="contact_center", report_key="calls", period=_period()
+    )["data"]["value"] == 3
+    trend = execute_report(
+        project, product_key="contact_center", report_key="weekly_calls", period=_period()
+    )["data"]
+    assert [row["value"] for row in trend["rows"]] == [1, 2]
+    ranking = execute_report(
+        project, product_key="contact_center", report_key="top_accounts", period=_period()
+    )["data"]
+    assert ranking["rows"]["items"] == [
+        {"group_key": "acme", "value": 2},
+        {"group_key": "bravo", "value": 1},
+    ]
+    assert ranking["rows"]["truncated"] is False
+    adoption = execute_report(
+        project, product_key="contact_center", report_key="listen_adoption", period=_period()
+    )["data"]
+    assert adoption["numerator"] == 1
+    assert adoption["denominator"] == 2
+    assert adoption["adoption_rate"] == 50.0
+
+
+def test_funnel_report_reuses_generic_ordered_funnel(project):
+    _seed(project)
+    _event(project, "call_connected", "agent:1", "acme", datetime(2026, 1, 6, tzinfo=UTC))
+    _report(
+        project,
+        "connection_funnel",
+        ReportType.FUNNEL,
+        {
+            "steps": [
+                {"label": "started", "event": "call_initiated", "product": "contact_center"},
+                {"label": "connected", "event": "call_connected", "product": "contact_center"},
+            ],
+            "correlation": {"kind": "distinct_id"},
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="connection_funnel",
+        period=_period(),
+    )["data"]
+
+    assert data["started_cohort_count"] == 3
+    assert data["completed_cohort_count"] == 1
+
+
+def test_dashboard_executes_ordered_sections(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="pm_overview",
+        name="PM overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["calls"]}
+            ]
+        },
+    )
+
+    result = execute_dashboard(
+        project,
+        product_key="contact_center",
+        dashboard_key="pm_overview",
+        period=_period(),
+    )
+
+    assert result["dashboard"]["key"] == "pm_overview"
+    assert result["sections"][0]["reports"][0]["data"]["value"] == 3
+
+
+def test_execution_rejects_invalid_published_configuration(project):
+    _report(project, "broken", ReportType.KPI, {"unknown": "value"})
+
+    with pytest.raises(AnalyticsInputError, match="configuration is invalid"):
+        execute_report(
+            project,
+            product_key="contact_center",
+            report_key="broken",
+            period=_period(),
+        )

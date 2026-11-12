@@ -1,0 +1,250 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from django.db.models import Count
+from django.db.models.fields.json import KeyTextTransform
+from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
+
+from analytics_platform.analytics.contracts import (
+    AnalyticsInputError,
+    BoundedList,
+    Scope,
+    TimeRange,
+    validate_limit,
+)
+from analytics_platform.analytics.group_queries import analyze_group_funnel
+from analytics_platform.catalog.models import Project
+from analytics_platform.events.models import Event
+from analytics_platform.semantics.models import (
+    DashboardDefinition,
+    ReportDefinition,
+    ReportType,
+    SemanticDefinitionStatus,
+)
+from analytics_platform.semantics.query_compiler import apply_event_condition
+from analytics_platform.semantics.reporting_contracts import (
+    ReportConfigurationError,
+    validate_dashboard_layout,
+    validate_report_configuration,
+)
+from analytics_platform.semantics.services import (
+    analyze_feature_adoption,
+    query_behavior_usage,
+    resolve_behavior,
+)
+
+
+def execute_report(
+    project: Project,
+    *,
+    product_key: str,
+    report_key: str,
+    period: TimeRange,
+    limit: int = 50,
+) -> dict[str, object]:
+    limit = validate_limit(limit)
+    report = resolve_report(project, product_key, report_key)
+    config = report.configuration
+    try:
+        validate_report_configuration(report.report_type, config)
+    except ReportConfigurationError as error:
+        raise AnalyticsInputError("published report configuration is invalid") from error
+    if report.report_type == ReportType.KPI:
+        data = _execute_kpi(project, product_key, config, period)
+    elif report.report_type == ReportType.TREND:
+        data = _execute_trend(project, product_key, config, period)
+    elif report.report_type == ReportType.RANKING:
+        data = _execute_ranking(project, product_key, config, period, limit)
+    elif report.report_type == ReportType.FEATURE_ADOPTION:
+        data = analyze_feature_adoption(
+            project,
+            product_key=product_key,
+            feature_key=config["feature_key"],
+            audience_key=config["audience_key"],
+            period=period,
+            group_type=config["group_type"],
+            limit=limit,
+        ).to_dict()
+    else:
+        data = analyze_group_funnel(
+            project,
+            group_type=config.get("group_type"),
+            period=period,
+            state_basis=config.get("state_basis"),
+            steps=config["steps"],
+            correlation=config["correlation"],
+            group_filters=config.get("group_filters", ()),
+        )
+    return {
+        "scope": Scope(project.pk).to_dict(),
+        "period": period.as_dict(),
+        "report": _definition_metadata(report),
+        "data": data,
+    }
+
+
+def execute_dashboard(
+    project: Project,
+    *,
+    product_key: str,
+    dashboard_key: str,
+    period: TimeRange,
+    limit: int = 50,
+) -> dict[str, object]:
+    dashboard = resolve_dashboard(project, product_key, dashboard_key)
+    try:
+        validate_dashboard_layout(dashboard.layout)
+    except ReportConfigurationError as error:
+        raise AnalyticsInputError("published dashboard layout is invalid") from error
+    sections = []
+    for section in dashboard.layout["sections"]:
+        sections.append(
+            {
+                "key": section["key"],
+                "title": section["title"],
+                "reports": [
+                    execute_report(
+                        project,
+                        product_key=product_key,
+                        report_key=report_key,
+                        period=period,
+                        limit=limit,
+                    )
+                    for report_key in section["reports"]
+                ],
+            }
+        )
+    return {
+        "scope": Scope(project.pk).to_dict(),
+        "period": period.as_dict(),
+        "dashboard": _definition_metadata(dashboard),
+        "sections": sections,
+    }
+
+
+def resolve_report(project: Project, product_key: str, key: str) -> ReportDefinition:
+    return _resolve_definition(ReportDefinition, project, product_key, key, "report")
+
+
+def resolve_dashboard(project: Project, product_key: str, key: str) -> DashboardDefinition:
+    return _resolve_definition(DashboardDefinition, project, product_key, key, "dashboard")
+
+
+def _execute_kpi(project, product_key, config, period):
+    metric = config.get("metric", "event_count")
+    usage = query_behavior_usage(
+        project,
+        product_key=product_key,
+        behavior_key=config["behavior_key"],
+        period=period,
+        group_type=config.get("group_type"),
+    ).to_dict()
+    return {"metric": metric, "value": usage[metric], "basis": usage}
+
+
+def _execute_trend(project, product_key, config, period):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    query = _behavior_events(project, behavior.condition, period)
+    interval = config.get("interval", "week")
+    bucket = {
+        "day": TruncDay("timestamp", tzinfo=UTC),
+        "week": TruncWeek("timestamp", tzinfo=UTC),
+        "month": TruncMonth("timestamp", tzinfo=UTC),
+    }[interval]
+    metric = config.get("metric", "event_count")
+    aggregation = _metric_expression(metric, config.get("group_type"))
+    rows = query.annotate(_report_bucket=bucket).values("_report_bucket").annotate(
+        value=aggregation
+    ).order_by("_report_bucket")
+    return {
+        "metric": metric,
+        "interval": interval,
+        "rows": [
+            {"period_start": _iso(row["_report_bucket"]), "value": row["value"]}
+            for row in rows
+        ],
+    }
+
+
+def _execute_ranking(project, product_key, config, period, limit):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    group_type = config["group_type"]
+    metric = config.get("metric", "event_count")
+    query = _behavior_events(project, behavior.condition, period).annotate(
+        _report_group_key=KeyTextTransform(group_type, "groups")
+    ).filter(_report_group_key__isnull=False)
+    rows = query.values("_report_group_key").annotate(
+        value=_metric_expression(metric, None)
+    )
+    direction = config.get("direction", "desc")
+    ordering = "value" if direction == "asc" else "-value"
+    rows = rows.order_by(ordering, "_report_group_key")
+    total_count = rows.count()
+    items = [
+        {"group_key": row["_report_group_key"], "value": row["value"]}
+        for row in rows[:limit]
+    ]
+    return {
+        "metric": metric,
+        "group_type": group_type,
+        "direction": direction,
+        "rows": BoundedList.from_items(
+            items,
+            limit=limit,
+            total_count=total_count,
+        ).to_dict(),
+    }
+
+
+def _behavior_events(project, condition, period):
+    query = Event.objects.filter(
+        project=project,
+        timestamp__gte=period.start,
+        timestamp__lt=period.end,
+    ).exclude(event="$groupidentify")
+    try:
+        return apply_event_condition(query, condition)
+    except ValueError as error:
+        raise AnalyticsInputError("published report behavior cannot be queried") from error
+
+
+def _metric_expression(metric, group_type):
+    if metric == "event_count":
+        return Count("id")
+    if metric == "distinct_id_count":
+        return Count("distinct_id", distinct=True)
+    return Count(KeyTextTransform(group_type, "groups"), distinct=True)
+
+
+def _resolve_definition(model, project, product_key, key, label):
+    if not isinstance(product_key, str) or not product_key.strip():
+        raise AnalyticsInputError("product_key must be a nonblank string")
+    if not isinstance(key, str) or not key.strip():
+        raise AnalyticsInputError(f"{label}_key must be a nonblank string")
+    query = model.objects.filter(
+        project=project,
+        key=key,
+        status=SemanticDefinitionStatus.PUBLISHED,
+    )
+    definition = query.filter(product_key=product_key).first()
+    if definition is None:
+        definition = query.filter(product_key="").first()
+    if definition is None:
+        raise AnalyticsInputError(f"published {label} was not found")
+    return definition
+
+
+def _definition_metadata(definition):
+    metadata = {
+        "key": definition.key,
+        "name": definition.name,
+        "product_key": definition.product_key,
+    }
+    if hasattr(definition, "report_type"):
+        metadata["type"] = definition.report_type
+    return metadata
+
+
+def _iso(value: datetime) -> str:
+    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
