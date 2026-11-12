@@ -11,6 +11,8 @@ Workspace
     ├── BehaviorDefinition
     │   └── FeatureDefinition
     ├── AudienceDefinition
+    ├── ReportDefinition
+    ├── DashboardDefinition
     └── Event
 ```
 
@@ -170,6 +172,26 @@ protected from deletion. A feature and behavior must belong to the same project;
 a product-scoped feature may use either a project-wide behavior or a behavior from
 the same product scope.
 
+### ReportDefinition
+
+A reusable calculation configured with one of five generic report types: KPI,
+trend, group ranking, feature adoption, or funnel. The JSON configuration refers
+to published semantic definitions or to the existing structured funnel contract.
+Draft reports may be incomplete; published reports must pass type-specific
+configuration validation.
+
+### DashboardDefinition
+
+An ordered set of report keys grouped into named sections. Dashboards store layout
+and composition only; they do not copy calculated values. At execution time every
+report is resolved inside the same project and product scope, with project-wide
+fallback where configured.
+
+The reporting runner calculates results on demand in PostgreSQL and returns a
+stable structure that a later API, MCP tool, or frontend can render. Run
+`python manage.py seed_contact_center_reporting --project-id <uuid>` to create the
+initial Contact Center PM reports and dashboard. The command is idempotent.
+
 ### Condition engine
 
 Conditions are nested JSON objects built from `all`, `any`, and `not`, or from a
@@ -204,7 +226,8 @@ and `contact_center` product scope.
 ## Not implemented
 
 No persisted person, person identity mapping, group-membership graph, historical
-group-property table, rejected-payload, report, dashboard, metric-result, or MCP
-models are present. Historical semantic audiences, definition versioning, and
-approval history are also deferred.
+group-property table, rejected-payload, metric-result, or MCP models are present.
+Historical semantic audiences, definition versioning, and approval history are
+also deferred. Reports and dashboards persist definitions only, never calculated
+results.
 Rejection monitoring uses sanitized structured logs and log-derived counter samples.
