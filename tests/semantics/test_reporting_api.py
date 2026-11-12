@@ -1,0 +1,160 @@
+from datetime import UTC, datetime
+from uuid import uuid4
+
+import pytest
+from rest_framework.test import APIClient
+
+from analytics_platform.event_catalog.models import EventDefinition
+from analytics_platform.events.models import Event
+from analytics_platform.semantics.models import (
+    BehaviorDefinition,
+    DashboardDefinition,
+    ReportDefinition,
+    ReportType,
+    SemanticDefinitionStatus,
+)
+
+pytestmark = pytest.mark.django_db
+
+
+@pytest.fixture
+def api_client():
+    return APIClient()
+
+
+@pytest.fixture
+def staff_user(db, django_user_model):
+    return django_user_model.objects.create_user(
+        username="report-admin",
+        password="test-password",
+        is_staff=True,
+    )
+
+
+def _seed_dashboard(project):
+    BehaviorDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="call_started",
+        name="Call started",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition={
+            "all": [
+                {"path": "event", "operator": "equals", "value": "call_initiated"},
+                {
+                    "path": "properties.product",
+                    "operator": "equals",
+                    "value": "contact_center",
+                },
+            ]
+        },
+    )
+    ReportDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="total_calls",
+        name="Total calls",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=ReportType.KPI,
+        configuration={"behavior_key": "call_started"},
+    )
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="pm_overview",
+        name="Contact Center overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["total_calls"]}
+            ]
+        },
+    )
+    EventDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        name="call_initiated",
+    )
+    Event.objects.create(
+        project=project,
+        uuid=uuid4(),
+        event="call_initiated",
+        distinct_id="agent:1",
+        timestamp=datetime(2026, 1, 10, tzinfo=UTC),
+        groups={"account": "acme"},
+        properties={"product": "contact_center"},
+    )
+
+
+def test_staff_can_execute_a_published_dashboard(api_client, staff_user, project):
+    _seed_dashboard(project)
+    api_client.force_authenticate(staff_user)
+
+    response = api_client.get(
+        f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/",
+        {
+            "product_key": "contact_center",
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-02-01T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200, response.data
+    assert response.data["scope"] == {"project_id": str(project.id)}
+    assert response.data["dashboard"]["key"] == "pm_overview"
+    assert response.data["sections"][0]["reports"][0]["data"]["value"] == 1
+
+
+def test_dashboard_results_require_staff_authentication(api_client, project):
+    response = api_client.get(
+        f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/"
+    )
+
+    assert response.status_code == 401
+
+
+def test_dashboard_results_reject_timestamps_without_timezone(
+    api_client,
+    staff_user,
+    project,
+):
+    _seed_dashboard(project)
+    api_client.force_authenticate(staff_user)
+
+    response = api_client.get(
+        f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/",
+        {
+            "product_key": "contact_center",
+            "start": "2026-01-01T00:00:00",
+            "end": "2026-02-01T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 400
+    assert response.data == {"start": ["Timestamp must include a timezone offset."]}
+
+
+def test_staff_can_open_dashboard_demo_page(api_client, staff_user, project):
+    _seed_dashboard(project)
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/"
+    )
+
+    assert response.status_code == 200
+    assert response.context["dashboard_name"] == "Contact Center overview"
+    assert response.context["product_key"] == "contact_center"
+    assert (
+        response.context["api_url"]
+        == f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/"
+    )
+
+
+def test_dashboard_demo_page_redirects_anonymous_users_to_login(api_client, project):
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/"
+    )
+
+    assert response.status_code == 302
+    assert response.url.startswith("/admin/login/")

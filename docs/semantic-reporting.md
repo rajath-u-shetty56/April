@@ -24,8 +24,34 @@ runner resolves and executes those reports for one explicit time period. This
 keeps the future frontend simple: it renders structured results rather than
 rebuilding analytics logic.
 
+## HTTP result endpoint
+
+Staff users can execute a published dashboard with:
+
+```text
+GET /api/v1/projects/{project_id}/dashboards/{dashboard_key}/results/
+    ?product_key=contact_center
+    &start=2026-08-15T00:00:00Z
+    &end=2026-09-14T00:00:00Z
+```
+
+The period is half-open (`start <= timestamp < end`), both timestamps must include
+a timezone, and the existing 366-day analytics window applies. The response keeps
+the dashboard's configured section and report order.
+
+The staff-only demo page is available at:
+
+```text
+/demo/projects/{project_id}/products/{product_key}/dashboards/{dashboard_key}/
+```
+
+It is a generic renderer for the five supported report types. It does not contain
+Contact Center queries or mock metric values in the frontend.
+
 ## Current boundary
 
-There is no HTTP endpoint, MCP tool, or final dashboard frontend yet. Retention,
-anomaly detection, notifications, and historical audience denominators remain
-separate future phases.
+There is no remote end-user authentication model, MCP reporting tool, or final
+customer-facing frontend yet. Retention, anomaly detection, notifications, and
+historical audience denominators remain separate future phases. Dashboard reports
+are calculated synchronously on each request; caching and background materialization
+have not been introduced for the demo.

@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ dashboard_name }} · April</title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #6d7688;
+      --line: #e5e8ef;
+      --surface: #ffffff;
+      --canvas: #f5f7fb;
+      --accent: #635bff;
+      --accent-soft: #eeecff;
+      --good: #1f9d70;
+      --shadow: 0 12px 32px rgba(24, 32, 51, 0.07);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--canvas);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      background: #17182b;
+      color: white;
+      padding: 28px max(28px, calc((100vw - 1180px) / 2));
+    }
+    .eyebrow { color: #a9add0; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: clamp(24px, 4vw, 36px); line-height: 1.15; }
+    .subtitle { color: #c4c7df; margin: 0; }
+    main { max-width: 1180px; margin: 0 auto; padding: 26px 28px 64px; }
+    .filters {
+      display: grid;
+      grid-template-columns: 1fr 1fr auto;
+      gap: 12px;
+      align-items: end;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 30px;
+    }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    input, button {
+      min-height: 42px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: white;
+      color: var(--ink);
+      padding: 0 12px;
+      font: inherit;
+    }
+    button {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+      padding-inline: 22px;
+    }
+    button:disabled { cursor: wait; opacity: .65; }
+    .section { margin-top: 34px; }
+    .section-title { margin: 0 0 14px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+    .card {
+      grid-column: span 6;
+      min-width: 0;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .card.kpi { grid-column: span 3; }
+    .card-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .card h3 { margin: 0; font-size: 15px; }
+    .tag {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+    }
+    .metric { margin-top: 18px; font-size: 38px; font-weight: 750; letter-spacing: -.04em; }
+    .metric-note { color: var(--muted); font-size: 12px; }
+    .rows { display: grid; gap: 12px; margin-top: 18px; }
+    .row-meta { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 5px; }
+    .bar { height: 8px; overflow: hidden; border-radius: 99px; background: #edf0f5; }
+    .bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .chart {
+      display: flex;
+      align-items: end;
+      gap: 7px;
+      height: 170px;
+      padding-top: 22px;
+      margin-top: 10px;
+      border-bottom: 1px solid var(--line);
+    }
+    .chart-column { flex: 1; min-width: 5px; height: 100%; display: flex; align-items: end; }
+    .chart-column span { width: 100%; min-height: 2px; border-radius: 5px 5px 0 0; background: var(--accent); }
+    .progress {
+      display: grid;
+      place-items: center;
+      width: 112px;
+      height: 112px;
+      margin: 20px auto 8px;
+      border-radius: 50%;
+      background: conic-gradient(var(--good) var(--progress), #edf0f5 0);
+    }
+    .progress::after {
+      content: attr(data-value);
+      display: grid;
+      place-items: center;
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      background: white;
+      font-size: 22px;
+      font-weight: 750;
+    }
+    .center { text-align: center; color: var(--muted); }
+    .funnel-step { margin-top: 14px; }
+    .funnel-step .bar { height: 18px; }
+    .funnel-step .bar > span { background: linear-gradient(90deg, #635bff, #8c85ff); }
+    .message {
+      border: 1px dashed #cfd4de;
+      border-radius: 14px;
+      padding: 36px;
+      color: var(--muted);
+      text-align: center;
+      background: rgba(255,255,255,.55);
+    }
+    .message.error { border-color: #efb9b9; color: #9f3030; background: #fff7f7; }
+    @media (max-width: 840px) {
+      .filters { grid-template-columns: 1fr; }
+      .card, .card.kpi { grid-column: span 12; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">April · {{ product_key }}</div>
+    <h1>{{ dashboard_name }}</h1>
+    <p class="subtitle">Live semantic reports calculated from the selected event period.</p>
+  </header>
+  <main>
+    <form class="filters" id="filters">
+      <label>From <input id="start" type="datetime-local" required></label>
+      <label>To <input id="end" type="datetime-local" required></label>
+      <button id="load" type="submit">Refresh dashboard</button>
+    </form>
+    <div id="content" class="message">Loading dashboard…</div>
+  </main>
+  {{ dashboard_bootstrap|json_script:"dashboard-config" }}
+  <script>
+    const config = JSON.parse(document.getElementById("dashboard-config").textContent);
+    const content = document.getElementById("content");
+    const form = document.getElementById("filters");
+    const button = document.getElementById("load");
+    const startInput = document.getElementById("start");
+    const endInput = document.getElementById("end");
+
+    const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
+    })[character]);
+    const formatNumber = (value) => new Intl.NumberFormat().format(value ?? 0);
+    const localInputValue = (date) => {
+      const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+      return shifted.toISOString().slice(0, 16);
+    };
+    const toIso = (value) => new Date(value).toISOString();
+
+    function setDefaultPeriod() {
+      const end = new Date();
+      const start = new Date(end);
+      start.setUTCDate(start.getUTCDate() - 30);
+      startInput.value = localInputValue(start);
+      endInput.value = localInputValue(end);
+    }
+
+    function width(value, maximum) {
+      return maximum && value ? Math.max(2, value * 100 / maximum) : 0;
+    }
+
+    function renderKpi(data) {
+      return `<div class="metric">${formatNumber(data.value)}</div>
+        <div class="metric-note">${escapeHtml((data.metric || "value").replaceAll("_", " "))}</div>`;
+    }
+
+    function renderTrend(data) {
+      const rows = data.rows || [];
+      const maximum = Math.max(0, ...rows.map((row) => row.value));
+      if (!rows.length) return `<div class="center">No matching activity in this period.</div>`;
+      return `<div class="chart" title="${escapeHtml(data.interval)} trend">${rows.map((row) =>
+        `<div class="chart-column" title="${escapeHtml(row.period_start)} · ${formatNumber(row.value)}">
+          <span style="height:${width(row.value, maximum)}%"></span>
+        </div>`).join("")}</div>
+        <div class="metric-note">${rows.length} ${escapeHtml(data.interval)} buckets · hover for values</div>`;
+    }
+
+    function renderRanking(data) {
+      const rows = data.rows?.items || [];
+      const maximum = Math.max(0, ...rows.map((row) => row.value));
+      if (!rows.length) return `<div class="center">No matching accounts in this period.</div>`;
+      return `<div class="rows">${rows.map((row) => `<div>
+        <div class="row-meta"><span>${escapeHtml(row.group_key)}</span><strong>${formatNumber(row.value)}</strong></div>
+        <div class="bar"><span style="width:${width(row.value, maximum)}%"></span></div>
+      </div>`).join("")}</div>`;
+    }
+
+    function renderAdoption(data) {
+      const rate = Number(data.adoption_rate || 0);
+      return `<div class="progress" style="--progress:${Math.min(100, rate)}%" data-value="${rate}%"></div>
+        <div class="center">${formatNumber(data.numerator)} of ${formatNumber(data.denominator)} eligible accounts adopted</div>`;
+    }
+
+    function renderFunnel(data) {
+      const started = data.started_cohort_count || 0;
+      return `<div class="rows">${(data.steps || []).map((step) => `<div class="funnel-step">
+        <div class="row-meta"><span>${escapeHtml(step.label)}</span><strong>${formatNumber(step.cohort_count)} · ${step.conversion_rate_from_start}%</strong></div>
+        <div class="bar"><span style="width:${width(step.cohort_count, started)}%"></span></div>
+      </div>`).join("")}</div>`;
+    }
+
+    function renderReport(result) {
+      const type = result.report.type;
+      const renderers = {
+        kpi: renderKpi,
+        trend: renderTrend,
+        ranking: renderRanking,
+        feature_adoption: renderAdoption,
+        funnel: renderFunnel,
+      };
+      const body = renderers[type] ? renderers[type](result.data) : `<pre>${escapeHtml(JSON.stringify(result.data, null, 2))}</pre>`;
+      return `<article class="card ${type === "kpi" ? "kpi" : ""}">
+        <div class="card-head"><h3>${escapeHtml(result.report.name)}</h3><span class="tag">${escapeHtml(type.replaceAll("_", " "))}</span></div>
+        ${body}
+      </article>`;
+    }
+
+    function renderDashboard(payload) {
+      if (!payload.sections.length) {
+        content.className = "message";
+        content.textContent = "This dashboard has no configured sections.";
+        return;
+      }
+      content.className = "";
+      content.innerHTML = payload.sections.map((section) => `<section class="section">
+        <h2 class="section-title">${escapeHtml(section.title)}</h2>
+        <div class="grid">${section.reports.map(renderReport).join("")}</div>
+      </section>`).join("");
+    }
+
+    async function loadDashboard() {
+      button.disabled = true;
+      content.className = "message";
+      content.textContent = "Calculating reports…";
+      const params = new URLSearchParams({
+        product_key: config.productKey,
+        start: toIso(startInput.value),
+        end: toIso(endInput.value),
+      });
+      try {
+        const response = await fetch(`${config.apiUrl}?${params}`, {credentials: "same-origin"});
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Dashboard request failed.");
+        renderDashboard(payload);
+      } catch (error) {
+        content.className = "message error";
+        content.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadDashboard();
+    });
+    setDefaultPeriod();
+    loadDashboard();
+  </script>
+</body>
+</html>
