@@ -17,6 +17,8 @@ REPORT_TYPES = frozenset(
         "period_comparison",
         "slipping_away",
         "seat_utilization",
+        "activation",
+        "feature_audit",
     }
 )
 METRICS = frozenset({"event_count", "distinct_id_count", "distinct_group_count"})
@@ -52,6 +54,36 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         _nonblank(config.get("audience_key"), "audience_key")
         _nonblank(config.get("group_type"), "group_type")
         return
+    if report_type == "feature_audit":
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        feature_keys = config.get("feature_keys")
+        if (
+            not isinstance(feature_keys, list)
+            or not feature_keys
+            or any(not isinstance(key, str) or not key.strip() for key in feature_keys)
+            or len(set(feature_keys)) != len(feature_keys)
+        ):
+            raise ReportConfigurationError(
+                "feature_keys must be a non-empty list of unique nonblank strings."
+            )
+        return
+    if report_type == "activation":
+        _nonblank(config.get("audience_key"), "audience_key")
+        _nonblank(config.get("group_type"), "group_type")
+        milestones = config.get("milestones")
+        if not isinstance(milestones, list) or len(milestones) < 2:
+            raise ReportConfigurationError("Activation reports require at least two milestones.")
+        milestone_keys = []
+        for index, milestone in enumerate(milestones):
+            if not isinstance(milestone, dict):
+                raise ReportConfigurationError(f"milestones[{index}] must be an object.")
+            for field in ("key", "label", "behavior_key"):
+                _nonblank(milestone.get(field), f"milestones[{index}].{field}")
+            milestone_keys.append(milestone["key"])
+        if len(set(milestone_keys)) != len(milestone_keys):
+            raise ReportConfigurationError("Activation milestone keys must be unique.")
+        return
     if report_type == "retention":
         _nonblank(config.get("behavior_key"), "behavior_key")
         entity_kind = config.get("entity_kind", "group")
@@ -75,12 +107,22 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         _nonblank(config.get("behavior_key"), "behavior_key")
         _nonblank(config.get("audience_key"), "audience_key")
         _nonblank(config.get("group_type"), "group_type")
-        active_min = _positive_integer(config.get("active_min_events"), "active_min_events")
-        power_min = _positive_integer(config.get("power_min_events"), "power_min_events")
+        measurement = config.get("measurement", "event_count")
+        if measurement not in {"event_count", "active_days"}:
+            raise ReportConfigurationError(
+                "Engagement measurement must be event_count or active_days."
+            )
+        suffix = "events" if measurement == "event_count" else "days"
+        active_field = f"active_min_{suffix}"
+        power_field = f"power_min_{suffix}"
+        active_min = _positive_integer(config.get(active_field), active_field)
+        power_min = _positive_integer(config.get(power_field), power_field)
         if power_min <= active_min:
             raise ReportConfigurationError(
-                "power_min_events must be greater than active_min_events."
+                f"{power_field} must be greater than {active_field}."
             )
+        if "normalization_days" in config:
+            _positive_integer(config["normalization_days"], "normalization_days")
         return
     if report_type == "period_comparison":
         _nonblank(config.get("behavior_key"), "behavior_key")
@@ -158,6 +200,71 @@ def validate_dashboard_layout(layout: object) -> None:
         if key in section_keys:
             raise ReportConfigurationError("Dashboard section keys must be unique.")
         section_keys.add(key)
+
+    filter_properties = layout.get("filter_properties", [])
+    if (
+        not isinstance(filter_properties, list)
+        or any(not isinstance(value, str) or not value.strip() for value in filter_properties)
+        or len(set(filter_properties)) != len(filter_properties)
+    ):
+        raise ReportConfigurationError(
+            "filter_properties must be a list of unique nonblank strings."
+        )
+    if filter_properties:
+        _nonblank(layout.get("group_type"), "group_type")
+
+    group_display_property = layout.get("group_display_property")
+    if group_display_property is not None:
+        _nonblank(group_display_property, "group_display_property")
+        _nonblank(layout.get("group_type"), "group_type")
+    group_detail_properties = layout.get("group_detail_properties", [])
+    if (
+        not isinstance(group_detail_properties, list)
+        or any(
+            not isinstance(value, str) or not value.strip()
+            for value in group_detail_properties
+        )
+        or len(set(group_detail_properties)) != len(group_detail_properties)
+    ):
+        raise ReportConfigurationError(
+            "group_detail_properties must be a list of unique nonblank strings."
+        )
+    if group_detail_properties:
+        _nonblank(layout.get("group_type"), "group_type")
+
+    account_health = layout.get("account_health")
+    if account_health is None:
+        return
+    if not isinstance(account_health, dict):
+        raise ReportConfigurationError("account_health must be an object.")
+    for field in (
+        "group_type",
+        "primary_behavior_key",
+        "comparison_report_key",
+        "engagement_report_key",
+        "slipping_report_key",
+        "activation_report_key",
+    ):
+        _nonblank(account_health.get(field), f"account_health.{field}")
+    for field in ("feature_keys", "profile_properties"):
+        values = account_health.get(field, [])
+        if not isinstance(values, list) or any(
+            not isinstance(value, str) or not value.strip() for value in values
+        ):
+            raise ReportConfigurationError(
+                f"account_health.{field} must be a list of nonblank strings."
+            )
+    labels = account_health.get("profile_property_labels", {})
+    if not isinstance(labels, dict) or any(
+        not isinstance(key, str)
+        or not key.strip()
+        or not isinstance(value, str)
+        or not value.strip()
+        for key, value in labels.items()
+    ):
+        raise ReportConfigurationError(
+            "account_health.profile_property_labels must map nonblank strings."
+        )
 
 
 def _nonblank(value: object, name: str) -> str:

@@ -21,3 +21,17 @@ class DashboardResultQuerySerializer(serializers.Serializer):
     start = TimezoneAwareDateTimeField()
     end = TimezoneAwareDateTimeField()
     limit = serializers.IntegerField(min_value=1, max_value=200, default=50)
+    profile_filters = serializers.JSONField(default=dict, binary=True)
+
+    def validate_profile_filters(self, value):
+        if not isinstance(value, dict) or len(value) > 10:
+            raise serializers.ValidationError("Must be an object with at most 10 filters.")
+        if any(
+            not isinstance(key, str)
+            or not key.strip()
+            or not isinstance(item, str)
+            or not item.strip()
+            for key, item in value.items()
+        ):
+            raise serializers.ValidationError("Filter names and values must be nonblank strings.")
+        return value

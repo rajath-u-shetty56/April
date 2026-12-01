@@ -11,7 +11,7 @@ urlpatterns = [
     ),
     path(
         "projects/<uuid:project_id>/products/<slug:product_key>/dashboards/"
-        "<slug:dashboard_key>/accounts/<slug:group_key>/",
+        "<slug:dashboard_key>/accounts/<str:group_key>/",
         account_health_demo,
         name="account-health-demo",
     ),

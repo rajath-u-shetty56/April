@@ -110,6 +110,7 @@ class SemanticReportResultOutput(OutputModel):
     period: dict[str, str]
     report: dict[str, str]
     data: dict[str, Any]
+    presentation: dict[str, Any]
 
 
 class SemanticDashboardSectionOutput(OutputModel):
@@ -123,6 +124,24 @@ class SemanticDashboardOutput(OutputModel):
     period: dict[str, str]
     dashboard: dict[str, str]
     sections: list[SemanticDashboardSectionOutput]
+    filters: dict[str, str]
+    groups: dict[str, dict[str, Any]]
+
+
+class AccountHealthOutput(OutputModel):
+    scope: ScopeOutput
+    period: dict[str, str]
+    current_period: dict[str, str]
+    previous_period: dict[str, str]
+    dashboard: dict[str, str]
+    account: dict[str, Any]
+    health: dict[str, Any]
+    usage: dict[str, Any]
+    engagement_segment: dict[str, Any] | None
+    activation: dict[str, Any]
+    features: list[dict[str, Any]]
+    recent_activity: list[dict[str, Any]]
+    interpretation: str
 
 
 class EventQueryOutput(OutputModel):

@@ -12,6 +12,7 @@ from rest_framework.views import APIView
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.catalog.models import Project
+from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.reporting import (
     execute_account_health,
     execute_dashboard,
@@ -36,6 +37,7 @@ class DashboardResultView(APIView):
                 dashboard_key=dashboard_key,
                 period=period,
                 limit=query["limit"],
+                profile_filters=query["profile_filters"],
             )
         except AnalyticsInputError as error:
             return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)
@@ -69,6 +71,7 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
         {
             "dashboard_name": dashboard.name,
             "product_key": product_key,
+            "product_name": product_key.replace("_", " ").title(),
             "api_url": api_url,
             "dashboard_bootstrap": {
                 "apiUrl": api_url,
@@ -77,6 +80,7 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
                 "initialStart": initial_period["start"] if initial_period else None,
                 "initialEnd": initial_period["end"] if initial_period else None,
                 "accountUrlTemplate": account_url_template,
+                "filterOptions": _dashboard_filter_options(project, dashboard),
             },
         },
     )
@@ -120,6 +124,7 @@ def account_health_demo(
         {
             "health": health,
             "product_key": product_key,
+            "product_name": product_key.replace("_", " ").title(),
             "dashboard_url": dashboard_url,
         },
     )
@@ -142,3 +147,31 @@ def _requested_period(request):
         )
     except (AnalyticsInputError, TypeError, ValueError):
         return None
+
+
+def _dashboard_filter_options(project, dashboard):
+    properties = dashboard.layout.get("filter_properties", [])
+    group_type = dashboard.layout.get("group_type")
+    if not properties or not group_type:
+        return []
+    labels = dashboard.layout.get("account_health", {}).get("profile_property_labels", {})
+    profiles = GroupProfile.objects.filter(project=project, group_type=group_type).values_list(
+        "properties", flat=True
+    )
+    options = []
+    for property_name in properties:
+        values = sorted(
+            {
+                value
+                for profile in profiles
+                if isinstance((value := profile.get(property_name)), str) and value
+            }
+        )
+        options.append(
+            {
+                "property": property_name,
+                "label": labels.get(property_name, property_name.replace("_", " ").title()),
+                "values": values,
+            }
+        )
+    return options

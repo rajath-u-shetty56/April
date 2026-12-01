@@ -127,7 +127,7 @@ async def test_real_stdio_server_uses_only_environment_project_scope(
                 )
             )
 
-    assert len(tools.tools) == 10
+    assert len(tools.tools) == 12
     assert all(tool.description and len(tool.description.strip()) >= 40 for tool in tools.tools)
     assert catalog.is_error is False
     assert catalog.structured_content["scope"] == {"project_id": str(project.pk)}

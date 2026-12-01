@@ -54,6 +54,8 @@ async def test_tool_discovery_exposes_only_generic_read_only_tools():
         "discover_analytics_catalog",
         "discover_semantic_reporting",
         "run_semantic_dashboard",
+        "run_semantic_report",
+        "get_account_health",
         "query_events",
         "analyze_group_state",
         "query_group_activity",

@@ -216,5 +216,91 @@ def test_staff_can_open_seeded_account_health_page(api_client, staff_user, proje
     assert b"Entitlement status" in response.content
     assert b"Usage tier" in response.content
     assert b"Later-window usage" in response.content
+    assert b"Needs Attention" in response.content
+    assert b"Agents with call activity" in response.content
+    assert b"Usage health" in response.content
+    assert b"Last core activity" in response.content
+    assert b"Last observed Call initiated" not in response.content
+    assert b"Weekly core activity" in response.content
+    assert b"Weekly activity totals" not in response.content
+    assert b"Licensed-agent usage" not in response.content
     assert b"Feature and capability usage" in response.content
     assert b'data-timestamp="2026-01-10T00:00:00Z"' in response.content
+    assert b"Recent account activity" in response.content
+
+
+def test_dashboard_uses_honest_labels_for_derived_reports(
+    api_client,
+    staff_user,
+    project,
+):
+    _seed_dashboard(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/"
+    )
+
+    assert response.status_code == 200
+    assert b'feature_audit: "adoption summary"' in response.content
+    assert b'engagement: "usage tiers"' in response.content
+    assert b'"repeat usage"' in response.content
+    assert b'label: "High-frequency accounts"' in response.content
+    assert b"distinct group count" not in response.content
+    assert b"distinct id count" not in response.content
+    assert b"renderAttentionSection" in response.content
+
+
+def test_dashboard_template_uses_compact_desktop_layout(
+    api_client,
+    staff_user,
+    project,
+):
+    _seed_dashboard(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/pm_overview/"
+    )
+
+    assert response.status_code == 200
+    assert b'class="control-panel"' in response.content
+    assert b'class="executive-grid"' in response.content
+    assert b"Top 5 accounts shown" in response.content
+    assert b"hover for values" not in response.content
+
+
+def test_account_health_page_supports_generic_group_keys_and_zero_values(
+    api_client,
+    staff_user,
+    project,
+):
+    _seed_dashboard(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="acme:west.example",
+        properties={
+            "account_name": "Acme West",
+            "contact_center_status": "active",
+            "contact_center_plan": "basic",
+            "helpdesk_licensed_agents": 4,
+        },
+    )
+    api_client.force_login(staff_user)
+
+    response = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/"
+        "pm_overview/accounts/acme:west.example/",
+        {
+            "start": "2026-01-01T00:00:00Z",
+            "end": "2026-02-01T00:00:00Z",
+        },
+    )
+
+    assert response.status_code == 200
+    assert b"Licensed-agent usage" not in response.content
+    assert b"No activity" in response.content

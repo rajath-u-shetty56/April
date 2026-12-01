@@ -11,7 +11,7 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
 
     assert ReportDefinition.objects.filter(
         project=project, product_key="contact_center"
-    ).count() == 16
+    ).count() == 18
     dashboard = DashboardDefinition.objects.get(
         project=project,
         product_key="contact_center",
@@ -23,15 +23,33 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
         "power_adoption",
         "needs_attention",
     ]
-    assert dashboard.layout["sections"][1]["reports"][:2] == [
-        "account_activation_funnel",
-        "weekly_user_retention",
+    assert dashboard.layout["sections"][1]["reports"] == [
+        "account_activation",
+        "call_connection_funnel",
+        "weekly_account_retention",
     ]
     assert dashboard.layout["sections"][3]["reports"] == [
         "slipping_away_accounts",
         "account_usage_change",
-        "seat_utilization",
     ]
+    assert dashboard.layout["sections"][2]["reports"] == [
+        "account_engagement",
+        "supervisor_feature_audit",
+    ]
+    assert dashboard.layout["group_display_property"] == "account_name"
+    assert dashboard.layout["group_detail_properties"] == [
+        "contact_center_plan",
+        "contact_center_status",
+        "segment",
+    ]
+    assert dashboard.layout["sections"][0]["reports"] == [
+        "total_calls",
+        "active_accounts",
+        "active_agents",
+        "call_volume_trend",
+        "top_accounts",
+    ]
+    assert "seat_report_key" not in dashboard.layout["account_health"]
     names = dict(
         ReportDefinition.objects.filter(
             project=project,
@@ -42,5 +60,9 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
     assert names["active_accounts"] == "Accounts with call activity"
     assert names["active_agents"] == "Agents who initiated calls"
     assert names["call_volume_trend"] == "Weekly calls initiated"
+    assert names["weekly_account_retention"] == "Weekly account repeat usage"
     assert names["seat_utilization"] == "Licensed-agent usage"
     assert names["account_activation_funnel"] == "Contact Center capability progression"
+    assert names["account_activation"] == "Account activation checklist"
+    assert names["supervisor_feature_audit"] == "Supervisor feature adoption summary"
+    assert dashboard.layout["sections"][1]["title"] == "Progression and repeat usage"

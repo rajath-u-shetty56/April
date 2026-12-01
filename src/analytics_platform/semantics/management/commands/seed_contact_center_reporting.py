@@ -48,7 +48,7 @@ REPORTS = {
         {"behavior_key": "call_started", "group_type": "account", "direction": "desc"},
     ),
     "weekly_account_retention": (
-        "Weekly account usage retention",
+        "Weekly account repeat usage",
         ReportType.RETENTION,
         {
             "behavior_key": "call_started",
@@ -73,8 +73,10 @@ REPORTS = {
             "behavior_key": "call_started",
             "audience_key": "active_contact_center_accounts",
             "group_type": "account",
-            "active_min_events": 20,
-            "power_min_events": 80,
+            "measurement": "active_days",
+            "active_min_days": 2,
+            "power_min_days": 4,
+            "normalization_days": 30,
         },
     ),
     "account_usage_change": (
@@ -174,16 +176,66 @@ REPORTS = {
             "correlation": {"kind": "group_key", "group_type": "account"},
         },
     ),
+    "account_activation": (
+        "Account activation checklist",
+        ReportType.ACTIVATION,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "milestones": [
+                {
+                    "key": "started_calling",
+                    "label": "Started calling",
+                    "behavior_key": "call_started",
+                },
+                {
+                    "key": "connected_call",
+                    "label": "Connected a call",
+                    "behavior_key": "call_connected",
+                },
+                {
+                    "key": "used_supervisor_feature",
+                    "label": "Used supervisor listen",
+                    "behavior_key": "supervisor_listen",
+                },
+            ],
+        },
+    ),
+    "supervisor_feature_audit": (
+        "Supervisor feature adoption summary",
+        ReportType.FEATURE_AUDIT,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "feature_keys": [
+                "supervisor_listen",
+                "supervisor_whisper",
+                "supervisor_barge",
+            ],
+        },
+    ),
 }
 
 DASHBOARD_LAYOUT = {
+    "group_type": "account",
+    "group_display_property": "account_name",
+    "group_detail_properties": [
+        "contact_center_plan",
+        "contact_center_status",
+        "segment",
+    ],
+    "filter_properties": [
+        "segment",
+        "contact_center_plan",
+        "contact_center_status",
+    ],
     "account_health": {
         "group_type": "account",
         "primary_behavior_key": "call_started",
         "comparison_report_key": "account_usage_change",
         "engagement_report_key": "account_engagement",
         "slipping_report_key": "slipping_away_accounts",
-        "seat_report_key": "seat_utilization",
+        "activation_report_key": "account_activation",
         "feature_keys": [
             "call_transfer",
             "callback",
@@ -214,16 +266,16 @@ DASHBOARD_LAYOUT = {
                 "active_accounts",
                 "active_agents",
                 "call_volume_trend",
+                "top_accounts",
             ],
         },
         {
             "key": "activation_retention",
-            "title": "Progression and retention",
+            "title": "Progression and repeat usage",
             "reports": [
-                "account_activation_funnel",
-                "weekly_user_retention",
-                "weekly_account_retention",
+                "account_activation",
                 "call_connection_funnel",
+                "weekly_account_retention",
             ],
         },
         {
@@ -231,10 +283,7 @@ DASHBOARD_LAYOUT = {
             "title": "Usage tiers and feature adoption",
             "reports": [
                 "account_engagement",
-                "top_accounts",
-                "supervisor_listen_adoption",
-                "supervisor_whisper_adoption",
-                "supervisor_barge_adoption",
+                "supervisor_feature_audit",
             ],
         },
         {
@@ -243,7 +292,6 @@ DASHBOARD_LAYOUT = {
             "reports": [
                 "slipping_away_accounts",
                 "account_usage_change",
-                "seat_utilization",
             ],
         },
     ]
@@ -268,7 +316,7 @@ class Command(BaseCommand):
                 key=key,
                 defaults={
                     "name": name,
-                    "description": "",
+                    "description": _report_description(report_type, configuration),
                     "status": SemanticDefinitionStatus.PUBLISHED,
                     "report_type": report_type,
                     "configuration": configuration,
@@ -298,3 +346,20 @@ class Command(BaseCommand):
             return Project.objects.get(pk=UUID(str(project_id)))
         except (TypeError, ValueError, Project.DoesNotExist) as error:
             raise CommandError("project-id must identify an existing project") from error
+
+
+def _report_description(report_type, configuration):
+    if report_type == ReportType.ENGAGEMENT:
+        return "Classifies eligible accounts by normalized distinct active days."
+    if report_type == ReportType.ACTIVATION:
+        return "Measures completion of an unordered checklist of account milestones."
+    if report_type == ReportType.FEATURE_AUDIT:
+        return "Summarizes adoption and observed usage of configured features."
+    if report_type == ReportType.RETENTION:
+        return "Shows whether entities active in one period return in later periods."
+    if report_type == ReportType.PERIOD_COMPARISON:
+        return "Compares account activity across two equal periods."
+    if report_type == ReportType.SLIPPING_AWAY:
+        return "Finds previously active accounts with no recent core activity."
+    behavior = configuration.get("behavior_key")
+    return f"Configured {report_type.replace('_', ' ')} report for {behavior or 'product usage'}."

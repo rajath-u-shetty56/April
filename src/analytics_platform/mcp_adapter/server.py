@@ -39,6 +39,7 @@ from analytics_platform.analytics.query_catalog import (
 )
 from analytics_platform.catalog.models import Project
 from analytics_platform.mcp_adapter.schemas import (
+    AccountHealthOutput,
     ActivityRuleInput,
     AnalyticsCatalogOutput,
     EventAggregationInput,
@@ -55,11 +56,16 @@ from analytics_platform.mcp_adapter.schemas import (
     GroupTransitionsOutput,
     SemanticDashboardOutput,
     SemanticReportingCatalogOutput,
+    SemanticReportResultOutput,
 )
 from analytics_platform.semantics.reporting import (
     discover_semantic_reporting as discover_semantic_reporting_service,
 )
+from analytics_platform.semantics.reporting import (
+    execute_account_health as execute_account_health_service,
+)
 from analytics_platform.semantics.reporting import execute_dashboard as execute_dashboard_service
+from analytics_platform.semantics.reporting import execute_report as execute_report_service
 
 logger = logging.getLogger("analytics.mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -232,6 +238,61 @@ def create_server(project_id: UUID) -> MCPServer:
                     dashboard_key=dashboard_key,
                     period=period,
                     limit=limit,
+                )
+            ),
+            project_id,
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def run_semantic_report(
+        product_key: str,
+        report_key: str,
+        start: str,
+        end: str,
+        limit: int = 50,
+    ) -> SemanticReportResultOutput:
+        """Execute one published semantic report for an explicit half-open time window.
+
+        Use this when a focused trusted metric is sufficient and running the complete dashboard
+        would return unnecessary evidence. The result includes deterministic presentation hints
+        and follow-up questions; explain the evidence without redefining the metric.
+        """
+        period = _period(start, end)
+        return _execute(
+            lambda project: SemanticReportResultOutput.model_validate(
+                execute_report_service(
+                    project,
+                    product_key=product_key,
+                    report_key=report_key,
+                    period=period,
+                    limit=limit,
+                )
+            ),
+            project_id,
+        )
+
+    @server.tool(annotations=READ_ONLY, structured_output=True)
+    def get_account_health(
+        product_key: str,
+        dashboard_key: str,
+        group_key: str,
+        start: str,
+        end: str,
+    ) -> AccountHealthOutput:
+        """Explain one account's deterministic product-health evidence and classification.
+
+        Returns usage change, engagement tier, risk reasons, account traits, and configured
+        feature usage for one group. Health is behavioral evidence, not proof of churn or cause.
+        """
+        period = _period(start, end)
+        return _execute(
+            lambda project: AccountHealthOutput.model_validate(
+                execute_account_health_service(
+                    project,
+                    product_key=product_key,
+                    dashboard_key=dashboard_key,
+                    group_key=group_key,
+                    period=period,
                 )
             ),
             project_id,

@@ -240,6 +240,8 @@ async def test_mcp_exposes_only_generic_structured_read_only_tools():
         "discover_analytics_catalog",
         "discover_semantic_reporting",
         "run_semantic_dashboard",
+        "run_semantic_report",
+        "get_account_health",
         "query_events",
         "analyze_group_state",
         "query_group_activity",
@@ -289,6 +291,15 @@ async def test_semantic_reporting_tools_discover_and_execute_published_dashboard
                 "end": "2026-02-01T00:00:00Z",
             },
         )
+        report = await client.call_tool(
+            "run_semantic_report",
+            {
+                "product_key": "contact_center",
+                "report_key": "total_calls",
+                "start": "2026-01-01T00:00:00Z",
+                "end": "2026-02-01T00:00:00Z",
+            },
+        )
     await sync_to_async(connections.close_all)()
 
     assert discovery.is_error is False, discovery.content
@@ -303,9 +314,15 @@ async def test_semantic_reporting_tools_discover_and_execute_published_dashboard
             ],
         }
     ]
+    assert discovery.structured_content["reports"]["items"][0]["configuration"] == {
+        "behavior_key": "call_started"
+    }
     assert dashboard.is_error is False, dashboard.content
     assert dashboard.structured_content["scope"] == {"project_id": str(project.pk)}
     assert dashboard.structured_content["sections"][0]["reports"][0]["data"]["value"] == 1
+    assert report.is_error is False, report.content
+    assert report.structured_content["data"]["value"] == 1
+    assert report.structured_content["presentation"]["visualization"] == "metric"
 
 
 def test_activity_property_filter_inherits_event_and_product_from_its_rule():

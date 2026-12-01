@@ -11,11 +11,16 @@ types.
 - `trend`: a behavior metric grouped by day, week, or month.
 - `ranking`: accounts or another group type ordered by behavior usage.
 - `feature_adoption`: eligible groups versus groups that used a feature.
+- `feature_audit`: multiple configured features compared in one adoption table.
 - `funnel`: ordered correlated event steps using the existing funnel engine.
-- `retention`: periodic account activity cohorts or first-seen user cohorts and the percentage
+- `activation`: an unordered checklist of configured behaviors that eligible groups should complete.
+- `retention`: periodic repeat-usage cohorts or first-seen cohorts and the percentage
   seen again in later periods.
 - `engagement`: eligible groups classified as power, active, light, or dormant from configured
-  behavior thresholds.
+  event-count or distinct-active-day thresholds. The Contact Center demo uses active days so
+  repeated activity on one busy day does not by itself place an account in the
+  high-frequency usage tier. This tier is an April classification, not June's
+  power-company distribution curve.
 - `period_comparison`: group usage changes between two equal windows, including newly active,
   declined, and inactive signals.
 - `slipping_away`: eligible groups with meaningful earlier activity but no recent activity.
@@ -55,10 +60,10 @@ The staff-only demo page is available at:
 
 It is a generic renderer for the supported report types. It does not contain
 Contact Center queries or mock metric values in the frontend. The Contact Center
-configuration currently presents four sections: product health, activation and
-retention, power accounts and feature adoption, and accounts needing attention.
+configuration currently presents four sections: product health, progression and
+repeat usage, usage tiers and feature adoption, and accounts needing attention.
 
-Account names in ranking, risk, comparison, and seat-utilization reports link to a
+Account names in ranking, risk, and comparison reports link to a
 staff-only account-health page. Its configuration lives in the dashboard definition
 and combines the existing semantic reports with per-account feature usage; it does
 not introduce a separate health-score model or product-specific query path.
@@ -70,12 +75,23 @@ slipping-away, seat-utilization, and comparison reports use the configured audie
 current group-profile state. Behavioral risk signals do not establish churn,
 cancellation, or causation.
 
+The generic `seat_utilization` report remains available when a product has an authoritative
+licensed-seat property. It is intentionally absent from the Contact Center demo because the
+available Helpdesk staff limit is not a confirmed Contact Center seat entitlement.
+
 ## MCP tools
 
-`discover_semantic_reporting` lists published reports and dashboards, optionally
-for one product. `run_semantic_dashboard` executes the same `execute_dashboard()`
-service used by the HTTP endpoint. The MCP therefore receives the same ordered
-metrics as the UI instead of maintaining another set of analytics calculations.
+`discover_semantic_reporting` lists published reports, their configurations, and dashboards,
+optionally for one product. `run_semantic_dashboard` executes the same `execute_dashboard()`
+service used by the HTTP endpoint. `run_semantic_report` executes one focused trusted report,
+while `get_account_health` returns the same account-level evidence and deterministic health
+classification shown by the UI. The MCP therefore uses the same calculations as the dashboard
+instead of maintaining a parallel analytics implementation.
+
+The internal dashboard supports date presets and current-profile filters configured by the
+dashboard definition. Contact Center currently exposes customer segment, plan, and entitlement
+status. Filters scope every report in the dashboard, including KPIs, retention, activation,
+feature adoption, funnels, and risk signals.
 
 ## Current boundary
 

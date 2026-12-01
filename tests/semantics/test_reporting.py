@@ -8,6 +8,7 @@ from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRang
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics import reporting
 from analytics_platform.semantics.models import (
     DashboardDefinition,
     ReportDefinition,
@@ -188,6 +189,84 @@ def test_dashboard_executes_ordered_sections(project):
 
     assert result["dashboard"]["key"] == "pm_overview"
     assert result["sections"][0]["reports"][0]["data"]["value"] == 3
+    assert result["sections"][0]["reports"][0]["data"]["comparison"] == {
+        "previous_value": 0,
+        "change": 3,
+        "change_percent": None,
+    }
+
+
+def test_dashboard_exposes_configured_group_display_metadata(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="named_accounts",
+        name="Named accounts",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "group_type": "account",
+            "group_display_property": "account_name",
+            "group_detail_properties": ["contact_center_plan", "segment"],
+            "sections": [{"key": "overview", "title": "Overview", "reports": ["calls"]}],
+        },
+    )
+    acme = GroupProfile.objects.get(project=project, group_key="acme")
+    acme.properties |= {"account_name": "Acme Support", "segment": "mid_market"}
+    acme.save(update_fields=["properties"])
+
+    result = execute_dashboard(
+        project,
+        product_key="contact_center",
+        dashboard_key="named_accounts",
+        period=_period(),
+    )
+
+    assert result["groups"]["acme"] == {
+        "display_name": "Acme Support",
+        "properties": {"contact_center_plan": "growth", "segment": "mid_market"},
+    }
+
+
+def test_dashboard_filters_every_report_to_current_profile_traits(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="filtered_overview",
+        name="Filtered overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "group_type": "account",
+            "filter_properties": ["contact_center_plan"],
+            "sections": [{"key": "overview", "title": "Overview", "reports": ["calls"]}],
+        },
+    )
+
+    result = execute_dashboard(
+        project,
+        product_key="contact_center",
+        dashboard_key="filtered_overview",
+        period=_period(),
+        profile_filters={"contact_center_plan": "growth"},
+    )
+
+    assert result["filters"] == {"contact_center_plan": "growth"}
+    assert result["sections"][0]["reports"][0]["data"]["value"] == 2
+
+
+def test_report_result_includes_generic_presentation_guidance(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+
+    result = execute_report(
+        project, product_key="contact_center", report_key="calls", period=_period()
+    )
+
+    assert result["presentation"]["visualization"] == "metric"
+    assert result["presentation"]["suggested_follow_ups"]
 
 
 def test_execution_rejects_invalid_published_configuration(project):
@@ -342,7 +421,7 @@ def test_seat_utilization_compares_active_users_with_licensed_seats(project):
     ]
 
 
-def test_account_health_combines_usage_seats_features_and_risk(project):
+def test_account_health_combines_usage_features_and_risk(project):
     _seed(project)
     call_command("seed_contact_center_reporting", project_id=str(project.id))
 
@@ -369,8 +448,15 @@ def test_account_health_combines_usage_seats_features_and_risk(project):
     assert result["usage"]["current_event_count"] == 0
     assert result["usage"]["previous_event_count"] == 2
     assert result["usage"]["active_users"] == 2
-    assert result["seats"]["licensed_seats"] == 4
-    assert result["seats"]["utilization_rate"] == 50.0
+    assert result["usage"]["behavior_name"] == "Call initiated"
+    assert result["usage"]["weekly_trend"] == [
+        {"period_start": "2025-12-29T00:00:00Z", "event_count": 0},
+        {"period_start": "2026-01-05T00:00:00Z", "event_count": 1},
+        {"period_start": "2026-01-12T00:00:00Z", "event_count": 1},
+        {"period_start": "2026-01-19T00:00:00Z", "event_count": 0},
+        {"period_start": "2026-01-26T00:00:00Z", "event_count": 0},
+    ]
+    assert "seats" not in result
     assert {feature["key"] for feature in result["features"]} == {
         "call_transfer",
         "callback",
@@ -384,6 +470,63 @@ def test_account_health_combines_usage_seats_features_and_risk(project):
     )
     assert listen["adopted"] is True
     assert listen["event_count"] == 1
+    assert result["recent_activity"][0] == {
+        "event": "listen_started",
+        "timestamp": "2026-01-12T00:00:00Z",
+    }
+
+
+def test_account_health_is_not_limited_by_report_list_size(project, monkeypatch):
+    _seed(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+    monkeypatch.setattr(reporting, "ACCOUNT_HEALTH_REPORT_LIMIT", 1, raising=False)
+
+    result = execute_account_health(
+        project,
+        product_key="contact_center",
+        dashboard_key="pm_overview",
+        group_key="acme",
+        period=_period(),
+    )
+
+    assert result["account"]["group_key"] == "acme"
+    assert next(feature for feature in result["features"] if feature["key"] == "supervisor_listen")[
+        "adopted"
+    ] is True
+
+
+def test_engagement_can_normalize_thresholds_to_a_fixed_period(project):
+    _seed(project)
+    _report(
+        project,
+        "normalized_engagement",
+        ReportType.ENGAGEMENT,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "active_min_events": 1,
+            "power_min_events": 2,
+            "normalization_days": 30,
+        },
+    )
+    period = TimeRange.create(
+        datetime(2025, 12, 1, tzinfo=UTC),
+        datetime(2026, 1, 30, tzinfo=UTC),
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="normalized_engagement",
+        period=period,
+    )["data"]
+
+    segments = {segment["key"]: segment for segment in data["segments"]}
+    assert segments["active"]["groups"]["items"] == [
+        {"group_key": "acme", "event_count": 2, "normalized_event_count": 1.0}
+    ]
+    assert data["thresholds"]["normalization_days"] == 30
 
 
 def test_engagement_segments_include_eligible_accounts_with_no_usage(project):
@@ -415,7 +558,7 @@ def test_engagement_segments_include_eligible_accounts_with_no_usage(project):
     )["data"]
 
     segments = {segment["key"]: segment for segment in data["segments"]}
-    assert segments["power"]["label"] == "Power usage"
+    assert segments["power"]["label"] == "High-frequency usage"
     assert segments["active"]["label"] == "Established usage"
     assert segments["light"]["label"] == "Light usage"
     assert segments["dormant"]["label"] == "No observed usage"
@@ -427,6 +570,103 @@ def test_engagement_segments_include_eligible_accounts_with_no_usage(project):
     ]
     assert segments["dormant"]["groups"]["items"] == [
         {"group_key": "charlie", "event_count": 0}
+    ]
+
+
+def test_engagement_can_classify_power_usage_by_distinct_active_days(project):
+    _seed(project)
+    _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 6, tzinfo=UTC))
+    _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, 13, tzinfo=UTC))
+    _report(
+        project,
+        "active_day_engagement",
+        ReportType.ENGAGEMENT,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "measurement": "active_days",
+            "active_min_days": 2,
+            "power_min_days": 4,
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="active_day_engagement",
+        period=_period(),
+    )["data"]
+
+    segments = {segment["key"]: segment for segment in data["segments"]}
+    assert data["measurement"] == "active_days"
+    assert segments["power"]["groups"]["items"] == [
+        {"group_key": "acme", "active_day_count": 4}
+    ]
+    assert segments["light"]["groups"]["items"] == [
+        {"group_key": "bravo", "active_day_count": 1}
+    ]
+
+
+def test_activation_reports_unordered_milestone_completion(project):
+    _seed(project)
+    _report(
+        project,
+        "activation",
+        ReportType.ACTIVATION,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "milestones": [
+                {"key": "first_call", "label": "Started a call", "behavior_key": "call_started"},
+                {
+                    "key": "supervisor_listen",
+                    "label": "Used supervisor listen",
+                    "behavior_key": "supervisor_listen",
+                },
+            ],
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="activation",
+        period=_period(),
+    )["data"]
+
+    assert data["basis"] == "unordered_milestones_in_period"
+    assert data["activated_group_count"] == 1
+    assert data["activation_rate"] == 50.0
+    assert [item["completed_group_count"] for item in data["milestones"]] == [2, 1]
+    assert data["groups"]["items"][0]["group_key"] == "acme"
+    assert data["groups"]["items"][0]["activated"] is True
+
+
+def test_feature_audit_compares_configured_features(project):
+    _seed(project)
+    _report(
+        project,
+        "feature_audit",
+        ReportType.FEATURE_AUDIT,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "feature_keys": ["supervisor_listen", "supervisor_whisper"],
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="feature_audit",
+        period=_period(),
+    )["data"]
+
+    assert data["eligible_group_count"] == 2
+    assert [(row["feature_key"], row["adoption_rate"]) for row in data["features"]] == [
+        ("supervisor_listen", 50.0),
+        ("supervisor_whisper", 0.0),
     ]
 
 
@@ -466,3 +706,6 @@ def test_period_comparison_identifies_decline_inactivity_and_dormancy(project):
     assert accounts["charlie"]["status"] == "dormant"
     assert data["summary"]["declined"] == 1
     assert data["summary"]["became_inactive"] == 1
+    assert data["summary"]["previously_active"] == 2
+    assert data["summary"]["currently_active"] == 1
+    assert data["summary"]["active_change"] == -1

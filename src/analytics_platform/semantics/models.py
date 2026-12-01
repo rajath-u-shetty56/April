@@ -38,6 +38,8 @@ class ReportType(models.TextChoices):
     PERIOD_COMPARISON = "period_comparison", "Period comparison"
     SLIPPING_AWAY = "slipping_away", "Slipping away"
     SEAT_UTILIZATION = "seat_utilization", "Seat utilization"
+    ACTIVATION = "activation", "Activation"
+    FEATURE_AUDIT = "feature_audit", "Feature audit"
 
 
 class BehaviorDefinition(UUIDTimeStampedModel):

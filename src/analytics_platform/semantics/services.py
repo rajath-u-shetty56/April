@@ -204,6 +204,7 @@ def analyze_feature_adoption(
     period: TimeRange,
     group_type: str,
     limit: int = 50,
+    eligible_group_keys: set[str] | None = None,
 ) -> FeatureAdoptionResult:
     limit = validate_limit(limit)
     group_type = _group_type(group_type)
@@ -217,6 +218,8 @@ def analyze_feature_adoption(
         group_type=group_type,
     )
     eligible = _apply_group_condition(eligible, audience.condition)
+    if eligible_group_keys is not None:
+        eligible = eligible.filter(group_key__in=eligible_group_keys)
     denominator = eligible.count()
     if denominator > MAX_ELIGIBLE_GROUPS:
         raise AnalyticsInputError(

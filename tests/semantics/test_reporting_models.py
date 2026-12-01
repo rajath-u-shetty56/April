@@ -102,6 +102,33 @@ def test_draft_report_can_hold_incomplete_configuration(project):
                 "licensed_seat_property": "",
             },
         ),
+        (
+            ReportType.ENGAGEMENT,
+            {
+                "behavior_key": "calls",
+                "audience_key": "customers",
+                "group_type": "account",
+                "measurement": "active_days",
+                "active_min_days": 10,
+                "power_min_days": 5,
+            },
+        ),
+        (
+            ReportType.ACTIVATION,
+            {
+                "audience_key": "customers",
+                "group_type": "account",
+                "milestones": [{"key": "call", "label": "Call", "behavior_key": "calls"}],
+            },
+        ),
+        (
+            ReportType.FEATURE_AUDIT,
+            {
+                "audience_key": "customers",
+                "group_type": "account",
+                "feature_keys": [],
+            },
+        ),
     ],
 )
 def test_published_saas_reports_reject_invalid_configuration(
@@ -139,3 +166,59 @@ def test_published_dashboard_requires_sections_with_report_keys(project):
         dashboard.full_clean()
 
     assert "layout" in error.value.message_dict
+def test_published_dashboard_validates_account_health_configuration(project):
+    dashboard = DashboardDefinition(
+        project=project,
+        product_key="contact_center",
+        key="pm_overview",
+        name="PM overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["total_calls"]}
+            ],
+            "account_health": {"group_type": "account"},
+        },
+    )
+
+    with pytest.raises(ValidationError) as error:
+        dashboard.full_clean()
+
+    assert "layout" in error.value.message_dict
+
+
+def test_dashboard_filter_properties_must_be_unique_nonblank_strings(project):
+    dashboard = DashboardDefinition(
+        project=project,
+        product_key="contact_center",
+        key="pm_overview",
+        name="PM overview",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "group_type": "account",
+            "filter_properties": ["segment", "segment"],
+            "sections": [{"key": "overview", "title": "Overview", "reports": ["calls"]}],
+        },
+    )
+
+    with pytest.raises(ValidationError):
+        dashboard.full_clean()
+
+
+def test_dashboard_validates_optional_group_presentation_configuration(project):
+    dashboard = DashboardDefinition(
+        project=project,
+        product_key="contact_center",
+        key="invalid_group_display",
+        name="Invalid group display",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={
+            "group_type": "account",
+            "group_display_property": "",
+            "group_detail_properties": ["plan", ""],
+            "sections": [{"key": "overview", "title": "Overview", "reports": ["calls"]}],
+        },
+    )
+
+    with pytest.raises(ValidationError):
+        dashboard.full_clean()
