@@ -192,8 +192,8 @@ async def test_mcp_exposes_generic_catalog_and_structured_query_tools(
     assert event_activity["rows"]["returned_count"] > 0
     assert event_activity["comparison"]["current"]["returned_count"] > 0
     assert state["state_basis"] == "period_end"
-    assert state["groups"]["total_count"] == 10
-    assert state["groups"]["returned_count"] == 10
+    assert state["groups"]["total_count"] == 32
+    assert state["groups"]["returned_count"] == 32
     assert [row["group_key"] for row in cross_product["groups"]["items"]] == ["acme"]
     overlap = cross_product["distinct_id_overlap"]
     assert overlap["basis"] == "exact distinct_id string equality"

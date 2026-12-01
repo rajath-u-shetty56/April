@@ -15,30 +15,33 @@ from analytics_platform.semantics.models import (
 PRODUCT_KEY = "contact_center"
 
 BEHAVIORS = {
-    "call_started": ("Call started", "call_initiated"),
+    "call_started": ("Call initiated", "call_initiated"),
     "call_connected": ("Call connected", "call_connected"),
     "call_ended": ("Call ended", "call_ended"),
-    "call_transfer": ("Call transfer", "call_transfer_initiated"),
+    "call_transfer": ("Call transfer initiated", "call_transfer_initiated"),
     "callback": ("Callback requested", "callback_requested"),
     "callback_fulfilled": ("Callback fulfilled", "callback_fulfilled"),
     "supervisor_listen": ("Supervisor listen", "listen_started"),
     "supervisor_whisper": ("Supervisor whisper", "whisper_started"),
     "supervisor_barge": ("Supervisor barge", "barge_started"),
-    "ai_call_summary": ("AI call summary", "call_summary_generated"),
+    "ai_call_summary": (
+        "AI summary successfully generated",
+        "call_summary_generated",
+    ),
 }
 
 FEATURES = {
-    "call_transfer": ("Call transfer", "call_transfer"),
-    "callback": ("Callback", "callback"),
+    "call_transfer": ("Call transfer initiated", "call_transfer"),
+    "callback": ("Callback requested", "callback"),
     "supervisor_listen": ("Supervisor listen", "supervisor_listen"),
     "supervisor_whisper": ("Supervisor whisper", "supervisor_whisper"),
     "supervisor_barge": ("Supervisor barge", "supervisor_barge"),
-    "ai_call_summary": ("AI call summary", "ai_call_summary"),
+    "ai_call_summary": ("AI summaries successfully generated", "ai_call_summary"),
 }
 
 AUDIENCES = {
     "active_contact_center_accounts": {
-        "name": "Active Contact Center accounts",
+        "name": "Currently entitled Contact Center accounts",
         "condition": {
             "all": [
                 {
@@ -49,7 +52,7 @@ AUDIENCES = {
                 {
                     "path": "group.contact_center_plan",
                     "operator": "in",
-                    "value": ["basic", "growth", "enterprise"],
+                    "value": ["basic", "growth", "pro", "enterprise"],
                 },
             ]
         },
@@ -92,6 +95,13 @@ class Command(BaseCommand):
             key: {"name": name, "condition": _event_condition(event_name)}
             for key, (name, event_name) in BEHAVIORS.items()
         }
+        behavior_specs["ai_call_summary"]["condition"]["all"].append(
+            {
+                "path": "properties.success",
+                "operator": "equals",
+                "value": True,
+            }
+        )
         behavior_specs["supervisor_assistance"] = {
             "name": "Supervisor assistance",
             "condition": {

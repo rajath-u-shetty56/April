@@ -3,7 +3,9 @@ from django.db import models
 from analytics_platform.semantics.models import (
     AudienceDefinition,
     BehaviorDefinition,
+    DashboardDefinition,
     FeatureDefinition,
+    ReportDefinition,
 )
 
 
@@ -32,3 +34,10 @@ def test_feature_protects_behavior_and_has_scoped_key_constraint():
 
     assert behavior.remote_field.on_delete is models.PROTECT
     assert "sem_feature_scope_key_unique" in constraint_names(FeatureDefinition)
+
+
+def test_reporting_definitions_use_json_configuration_and_scoped_keys():
+    assert isinstance(ReportDefinition._meta.get_field("configuration"), models.JSONField)
+    assert isinstance(DashboardDefinition._meta.get_field("layout"), models.JSONField)
+    assert "sem_report_scope_key_unique" in constraint_names(ReportDefinition)
+    assert "sem_dashboard_scope_key_unique" in constraint_names(DashboardDefinition)

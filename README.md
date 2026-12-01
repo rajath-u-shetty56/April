@@ -21,11 +21,13 @@ The current implementation includes:
 - flexible event properties;
 - event, event-property, group-profile, and group-property catalogs;
 - generic event, adoption, funnel, transition, and comparison queries;
-- a local read-only MCP server; and
+- a local read-only MCP server;
+- reusable semantic report and dashboard definitions;
+- a staff-only semantic dashboard demo; and
 - one deterministic dataset that can be loaded into both April and PostHog.
 
-April does not currently provide an analytics dashboard. The validation interface is the local MCP,
-the analysis script, or direct inspection of PostgreSQL.
+The dashboard is an internal prototype rather than a production customer-facing frontend. The same
+semantic reporting service is available to both the dashboard API and the local MCP.
 
 ## Repository structure
 
@@ -168,14 +170,14 @@ uv run python scripts/mock_analytics_dataset.py
 Expected counts:
 
 ```text
-13 group-profile events
-3514 behavioral events
-3527 total events
-10 account group profiles
+36 group-profile events
+11123 behavioral events
+11159 total events
+32 account group profiles
 24 event definitions
 ```
 
-The successful ingestion response should report `3527` created events and no rejected events. The
+The successful ingestion response should report `11159` created events and no rejected events. The
 dataset uses deterministic UUIDs, so running the command again should report all events as
 duplicates rather than inserting another copy.
 
@@ -191,7 +193,7 @@ A successful result contains:
 "assertion_failures": []
 ```
 
-The dataset covers Helpdesk, Contact Center, BI, and Rise between July 5 and September 14, 2026.
+The dataset covers Helpdesk, Contact Center, BI, and Rise between July 5 and September 19, 2026.
 Its historical entitlement results depend on the included, correctly timestamped `$groupidentify`
 history.
 
@@ -239,9 +241,18 @@ A useful first verification prompt is:
 > Use `discover_analytics_catalog` and summarize the available products, events, event properties,
 > and group properties. Do not infer information that is not returned by the tool.
 
+After seeding semantic reporting, try:
+
+> Discover the Contact Center semantic dashboards, run the PM overview from July 5 through
+> September 15, 2026, and explain the returned metrics without recalculating them.
+
 The MCP exposes these generic tools:
 
 - `discover_analytics_catalog`
+- `discover_semantic_reporting`
+- `run_semantic_dashboard`
+- `run_semantic_report`
+- `get_account_health`
 - `query_events`
 - `analyze_group_state`
 - `query_group_activity`
@@ -308,7 +319,7 @@ uv run python manage.py makemigrations --check --dry-run
 uv run pytest
 ```
 
-The current suite contains 234 tests.
+The suite runs against PostgreSQL and covers ingestion, analytics, MCP, semantics, and reporting.
 
 For an optional black-box check against a running Django server, set the same
 `ANALYTICS_BASE_URL` and `ANALYTICS_INGESTION_KEY` used by the mock loader, then run:
@@ -334,6 +345,8 @@ Staff management endpoints:
 - `GET/POST /api/v1/projects/{project_id}/ingestion-credentials/`
 - `POST /api/v1/projects/{project_id}/ingestion-credentials/{credential_id}/rotate/`
 - `POST /api/v1/projects/{project_id}/ingestion-credentials/{credential_id}/revoke/`
+- `GET /api/v1/projects/{project_id}/dashboards/{dashboard_key}/results/` — execute a published
+  semantic dashboard for the supplied product and time period.
 
 Producer endpoints use `Authorization: Bearer <ingestion credential>`:
 
@@ -342,6 +355,27 @@ Producer endpoints use `Authorization: Bearer <ingestion credential>`:
 
 See the [event contract](docs/event-contract.md) for request examples, validation limits, retries,
 deduplication, and error codes.
+
+### Contact Center semantic dashboard
+
+Create or update the Contact Center semantic and reporting definitions for an existing project:
+
+```bash
+uv run python manage.py seed_contact_center_reporting --project-id '<project UUID>'
+```
+
+After signing in to Django admin as a staff user, open:
+
+```text
+http://localhost:8000/demo/projects/<project UUID>/products/contact_center/dashboards/pm_overview/?start=2026-07-05T00:00:00Z&end=2026-09-15T00:00:00Z
+```
+
+Choose a period covered by the project's events. The page calls the read-only dashboard result
+endpoint and renders product-health KPIs, trends, activation funnels, account and user
+retention, engagement segments, feature adoption, slipping-away accounts, seat utilization,
+and accounts with notable usage changes. Account rows link to a detailed health view that
+explains usage change, active seats, feature adoption, and observed risk signals.
+See [semantic reporting](docs/semantic-reporting.md) for the response contract and current scope.
 
 ## Existing-data property backfill
 
@@ -379,7 +413,8 @@ workspace, project, and credentials afterward.
 - Ingestion writes synchronously to PostgreSQL; there is no Kafka or background ingestion queue.
 - ClickHouse is not used yet.
 - The MCP supports local stdio only and has no remote transport or end-user authentication.
-- There is no production SDK or product analytics dashboard yet.
+- There is no production SDK yet.
+- The semantic dashboard is an internal staff demo, not a production customer-facing frontend.
 - Cross-product user overlap compares exact `distinct_id` values; April does not resolve different
   product-specific IDs to the same person.
 - Product classification is carried in event properties rather than a separate Product model.

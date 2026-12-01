@@ -17,7 +17,7 @@ from datetime import UTC, datetime, timedelta
 
 DATASET_NAMESPACE = uuid.UUID("f95bbc7d-50a8-49a8-9fc1-f63e97889919")
 DATASET_START = datetime(2026, 7, 6, tzinfo=UTC)
-ANALYSIS_CUTOFF = datetime(2026, 9, 14, tzinfo=UTC)
+ANALYSIS_CUTOFF = datetime(2026, 9, 21, tzinfo=UTC)
 BATCH_SIZE = 250
 USER_STORE_BY_PRODUCT = {
     "helpdesk": "helpdesk",
@@ -44,8 +44,15 @@ def _event_uuid(*parts: object) -> str:
     return str(uuid.uuid5(DATASET_NAMESPACE, "|".join(str(part) for part in parts)))
 
 
-def _timestamp(week: int, sequence: int) -> str:
-    value = DATASET_START + timedelta(weeks=week, hours=9, minutes=sequence)
+def _timestamp(account: str, week: int, sequence: int) -> str:
+    # Spread events across a working week while preserving the order of each sequence.
+    account_offset = sum(ord(character) for character in account) % 37
+    value = DATASET_START + timedelta(
+        weeks=week,
+        days=min(sequence // 180, 5),
+        hours=8,
+        minutes=(sequence % 180) + account_offset,
+    )
     return value.isoformat().replace("+00:00", "Z")
 
 
@@ -79,7 +86,7 @@ def _behavior(
         "uuid": _event_uuid("behavior", account, product, name, week, identity),
         "event": name,
         "distinct_id": f"{user_store}:{account}:user:{actor}",
-        "timestamp": _timestamp(week, sequence),
+        "timestamp": _timestamp(account, week, sequence),
         "groups": {"account": account},
         "properties": {
             "product": product,
@@ -132,7 +139,8 @@ def _append_call(
                 actor,
                 call_id,
                 call_id=call_id,
-                duration_seconds=480,
+                duration_seconds=90
+                + (week * 37 + call_number * 53 + sum(map(ord, account))) % 780,
             )
         )
 
@@ -317,29 +325,84 @@ def _append_rise(events: list[dict], account: str, week: int, courses: int) -> N
 def build_dataset() -> SyntheticDataset:
     initial = DATASET_START - timedelta(days=1)
     account_properties = {
-        "acme": ("enterprise", "active", "pro", 50),
-        "bravo": ("pro", "active", "basic", 20),
-        "charlie": ("basic", "active", "basic", 10),
-        "delta": ("pro", "inactive", None, 15),
-        "echo": ("pro", "trial", "trial", 12),
-        "foxtrot": ("basic", "trial", "trial", 8),
-        "golf": ("enterprise", "active", "enterprise", 40),
-        "hotel": ("basic", "active", "basic", 5),
-        "india": ("enterprise", "active", "enterprise", 75),
-        "juliet": ("pro", "active", "pro", 25),
+        "acme": ("enterprise", "active", "pro", "enterprise"),
+        "bravo": ("pro", "active", "basic", "mid_market"),
+        "charlie": ("basic", "active", "basic", "small_business"),
+        "delta": ("pro", "inactive", None, "mid_market"),
+        "echo": ("pro", "trial", "trial", "mid_market"),
+        "foxtrot": ("basic", "trial", "trial", "small_business"),
+        "golf": ("enterprise", "active", "enterprise", "enterprise"),
+        "hotel": ("basic", "inactive", None, "small_business"),
+        "india": ("enterprise", "active", "enterprise", "enterprise"),
+        "juliet": ("pro", "active", "pro", "mid_market"),
+        "kilo": ("basic", "active", "basic", "small_business"),
+        "lima": ("pro", "active", "pro", "mid_market"),
+        "mike": ("pro", "active", "pro", "mid_market"),
+        "november": ("enterprise", "active", "enterprise", "enterprise"),
+        "oscar": ("basic", "active", "basic", "small_business"),
+        "papa": ("pro", "trial", "trial", "mid_market"),
+        "quartz": ("pro", "active", "pro", "mid_market"),
+        "redwood": ("enterprise", "active", "enterprise", "enterprise"),
+        "summit": ("basic", "active", "basic", "small_business"),
+        "atlas": ("pro", "active", "pro", "mid_market"),
+        "beacon": ("basic", "active", "basic", "small_business"),
+        "cedar": ("pro", "active", "pro", "mid_market"),
+        "harbor": ("enterprise", "active", "enterprise", "enterprise"),
+        "juniper": ("basic", "active", "basic", "small_business"),
+        "kinetic": ("pro", "active", "pro", "mid_market"),
+        "lumen": ("enterprise", "active", "enterprise", "enterprise"),
+        "mosaic": ("basic", "active", "basic", "small_business"),
+        "northstar": ("pro", "active", "pro", "mid_market"),
+        "orbit": ("basic", "active", "basic", "small_business"),
+        "pioneer": ("pro", "active", "pro", "mid_market"),
+        "solstice": ("enterprise", "active", "enterprise", "enterprise"),
+        "vertex": ("basic", "trial", "trial", "small_business"),
+    }
+    account_names = {
+        "acme": "Acme Support",
+        "bravo": "BrightPath Logistics",
+        "charlie": "Cedar & Co",
+        "delta": "Delta Learning",
+        "echo": "Echo Retail",
+        "foxtrot": "Foxtrot Labs",
+        "golf": "Greenfield Health",
+        "hotel": "Harbor Hotels",
+        "india": "Indigo Finance",
+        "juliet": "Juniper Media",
+        "kilo": "Kite Commerce",
+        "lima": "LimaWorks",
+        "mike": "MetroDesk",
+        "november": "Northstar Services",
+        "oscar": "Oak & Stone",
+        "papa": "Pioneer Systems",
+        "quartz": "Quartz Legal",
+        "redwood": "Redwood Telecom",
+        "summit": "Summit Travel",
+        "atlas": "Atlas Manufacturing",
+        "beacon": "Beacon Dental",
+        "cedar": "CedarPay",
+        "harbor": "Harbor Energy",
+        "juniper": "Juniper Foods",
+        "kinetic": "Kinetic Mobility",
+        "lumen": "Lumen Security",
+        "mosaic": "Mosaic Design",
+        "northstar": "Northstar Education",
+        "orbit": "Orbit Fitness",
+        "pioneer": "Pioneer Insurance",
+        "solstice": "Solstice Cloud",
+        "vertex": "Vertex Studio",
     }
     profiles = []
-    for account, (helpdesk_plan, cc_status, cc_plan, seats) in account_properties.items():
+    for account, (helpdesk_plan, cc_status, cc_plan, segment) in account_properties.items():
         profiles.append(
             _profile(
                 account,
                 initial,
                 {
-                    "account_name": account.title(),
-                    "segment": "enterprise" if seats >= 40 else "mid_market",
+                    "account_name": account_names[account],
+                    "segment": segment,
                     "helpdesk_status": "active",
                     "helpdesk_plan": helpdesk_plan,
-                    "helpdesk_licensed_agents": seats,
                     "contact_center_status": cc_status,
                     "contact_center_plan": cc_plan,
                     "rise_status": "active" if account == "delta" else "inactive",
@@ -368,12 +431,18 @@ def build_dataset() -> SyntheticDataset:
                 {"contact_center_plan": "pro"},
                 "downgraded",
             ),
+            _profile(
+                "papa",
+                datetime(2026, 9, 14, tzinfo=UTC),
+                {"contact_center_status": "active", "contact_center_plan": "pro"},
+                "converted",
+            ),
         )
     )
 
     events: list[dict] = []
-    declining_calls = (18, 17, 16, 15, 12, 8, 5, 3, 2, 1)
-    for week in range(10):
+    declining_calls = (15, 16, 14, 15, 15, 15, 11, 10, 11, 10, 11)
+    for week in range(11):
         _append_contact_center_week(events, "acme", week, 12, rich=True)
         _append_helpdesk(events, "acme", week, 12)
         _append_bi(events, "acme", week, 10)
@@ -391,6 +460,39 @@ def build_dataset() -> SyntheticDataset:
             _append_contact_center_week(events, "echo", week, 5)
         if week < 4:
             _append_contact_center_week(events, "foxtrot", week, 5)
+        modest_growth_calls = 3 if week < 6 else 4 + int(week % 2 == 0)
+        _append_contact_center_week(events, "kilo", week, modest_growth_calls)
+        _append_contact_center_week(events, "lima", week, modest_growth_calls)
+        _append_contact_center_week(events, "mike", week, 8)
+        _append_contact_center_week(events, "november", week, 14, rich=True)
+        if week >= 7:
+            _append_contact_center_week(events, "papa", week, 4)
+
+    additional_activity = (
+        ("quartz", 0, 11, 5, 0, False),
+        ("redwood", 0, 11, 11, 0, True),
+        ("summit", 0, 11, 3, 0, False),
+        ("atlas", 0, 11, 4, 1, False),
+        ("beacon", 0, 11, 2, 0, False),
+        ("cedar", 0, 11, 6, 0, False),
+        ("harbor", 0, 11, 9, 0, True),
+        ("juniper", 0, 11, 3, 1, False),
+        ("kinetic", 0, 11, 7, 0, False),
+        ("lumen", 0, 11, 13, 0, True),
+        ("mosaic", 0, 11, 4, 0, False),
+        ("northstar", 0, 11, 8, 0, True),
+        ("orbit", 6, 11, 2, 0, False),
+        ("pioneer", 0, 11, 6, 0, False),
+        ("solstice", 0, 11, 10, 0, True),
+    )
+    for index, (account, start, end, base_calls, trend, rich) in enumerate(
+        additional_activity
+    ):
+        for week in range(start, end):
+            wave = ((week + index) % 3) - 1
+            trend_adjustment = (week - start) // 4 * trend
+            calls = max(1, base_calls + wave + trend_adjustment)
+            _append_contact_center_week(events, account, week, calls, rich=rich)
 
     for account in ("bravo", "golf", "juliet"):
         events.append(
@@ -406,19 +508,6 @@ def build_dataset() -> SyntheticDataset:
             )
         )
 
-    _append_call(events, "hotel", 2, 0)
-    events.append(
-        _behavior(
-            "hotel",
-            "contact_center",
-            "whisper_started",
-            2,
-            15,
-            2,
-            "hotel-once-whisper",
-            call_id="hotel-w3-c1",
-        )
-    )
     evolved_ticket_properties = {
         "acme": {"channel": "email", "priority": "high", "requester_type": "contact"},
         "charlie": {"channel": "portal", "priority": "normal", "requester_type": "contact"},
@@ -431,7 +520,7 @@ def build_dataset() -> SyntheticDataset:
                 "helpdesk",
                 "ticket_created",
                 10,
-                sequence,
+                1000 + sequence,
                 1,
                 f"{account}-schema-v2-ticket",
                 ticket_id=f"{account}-schema-v2-ticket",

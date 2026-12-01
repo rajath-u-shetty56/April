@@ -8,6 +8,11 @@ from analytics_platform.semantics.conditions import (
     condition_paths,
     condition_predicates,
 )
+from analytics_platform.semantics.reporting_contracts import (
+    ReportConfigurationError,
+    validate_dashboard_layout,
+    validate_report_configuration,
+)
 from analytics_platform.semantics.validators import validate_json_object
 
 PRODUCT_KEY_MAX_LENGTH = 80
@@ -20,6 +25,21 @@ class SemanticDefinitionStatus(models.TextChoices):
     DRAFT = "draft", "Draft"
     PUBLISHED = "published", "Published"
     ARCHIVED = "archived", "Archived"
+
+
+class ReportType(models.TextChoices):
+    KPI = "kpi", "KPI"
+    TREND = "trend", "Trend"
+    RANKING = "ranking", "Ranking"
+    FEATURE_ADOPTION = "feature_adoption", "Feature adoption"
+    FUNNEL = "funnel", "Funnel"
+    RETENTION = "retention", "Retention"
+    ENGAGEMENT = "engagement", "Engagement"
+    PERIOD_COMPARISON = "period_comparison", "Period comparison"
+    SLIPPING_AWAY = "slipping_away", "Slipping away"
+    SEAT_UTILIZATION = "seat_utilization", "Seat utilization"
+    ACTIVATION = "activation", "Activation"
+    FEATURE_AUDIT = "feature_audit", "Feature audit"
 
 
 class BehaviorDefinition(UUIDTimeStampedModel):
@@ -135,6 +155,85 @@ class FeatureDefinition(UUIDTimeStampedModel):
             raise ValidationError(
                 {"behavior": "Feature and behavior must belong to one product scope."}
             )
+
+    def __str__(self) -> str:
+        namespace = f"{self.product_key}/" if self.product_key else ""
+        return f"{self.project}:{namespace}{self.key}"
+
+
+class ReportDefinition(UUIDTimeStampedModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="report_definitions",
+    )
+    product_key = models.CharField(max_length=PRODUCT_KEY_MAX_LENGTH, blank=True, default="")
+    key = models.SlugField(max_length=DEFINITION_KEY_MAX_LENGTH)
+    name = models.CharField(max_length=DEFINITION_NAME_MAX_LENGTH)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=SemanticDefinitionStatus.choices,
+        default=SemanticDefinitionStatus.DRAFT,
+    )
+    report_type = models.CharField(max_length=32, choices=ReportType.choices)
+    configuration = models.JSONField(validators=[validate_json_object])
+
+    class Meta:
+        ordering = ("project_id", "product_key", "key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "product_key", "key"),
+                name="sem_report_scope_key_unique",
+            )
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.status == SemanticDefinitionStatus.PUBLISHED:
+            try:
+                validate_report_configuration(self.report_type, self.configuration)
+            except ReportConfigurationError as error:
+                raise ValidationError({"configuration": str(error)}) from error
+
+    def __str__(self) -> str:
+        namespace = f"{self.product_key}/" if self.product_key else ""
+        return f"{self.project}:{namespace}{self.key}"
+
+
+class DashboardDefinition(UUIDTimeStampedModel):
+    project = models.ForeignKey(
+        Project,
+        on_delete=models.CASCADE,
+        related_name="dashboard_definitions",
+    )
+    product_key = models.CharField(max_length=PRODUCT_KEY_MAX_LENGTH, blank=True, default="")
+    key = models.SlugField(max_length=DEFINITION_KEY_MAX_LENGTH)
+    name = models.CharField(max_length=DEFINITION_NAME_MAX_LENGTH)
+    description = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=16,
+        choices=SemanticDefinitionStatus.choices,
+        default=SemanticDefinitionStatus.DRAFT,
+    )
+    layout = models.JSONField(validators=[validate_json_object])
+
+    class Meta:
+        ordering = ("project_id", "product_key", "key")
+        constraints = [
+            models.UniqueConstraint(
+                fields=("project", "product_key", "key"),
+                name="sem_dashboard_scope_key_unique",
+            )
+        ]
+
+    def clean(self) -> None:
+        super().clean()
+        if self.status == SemanticDefinitionStatus.PUBLISHED:
+            try:
+                validate_dashboard_layout(self.layout)
+            except ReportConfigurationError as error:
+                raise ValidationError({"layout": str(error)}) from error
 
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""

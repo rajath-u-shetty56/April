@@ -229,10 +229,10 @@ def assert_expected_results(result: dict) -> list[str]:
         if actual != expected:
             failures.append(f"{label}: expected {expected!r}, got {actual!r}")
 
-    expect("event count", result["validation"]["event_count"], 3527)
-    expect("behavioral event count", result["validation"]["behavioral_event_count"], 3514)
-    expect("groupidentify count", result["validation"]["groupidentify_count"], 13)
-    expect("group profile count", result["validation"]["group_profile_count"], 10)
+    expect("event count", result["validation"]["event_count"], 11159)
+    expect("behavioral event count", result["validation"]["behavioral_event_count"], 11123)
+    expect("groupidentify count", result["validation"]["groupidentify_count"], 36)
+    expect("group profile count", result["validation"]["group_profile_count"], 32)
     expect(
         "event definitions by product",
         result["validation"]["event_definitions_by_product"],

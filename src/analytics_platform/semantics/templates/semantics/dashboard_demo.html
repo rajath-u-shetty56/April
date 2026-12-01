@@ -1,0 +1,585 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ dashboard_name }} · April</title>
+  <style>
+    :root {
+      --ink: #172033;
+      --muted: #6d7688;
+      --line: #e5e8ef;
+      --surface: #ffffff;
+      --canvas: #f5f7fb;
+      --accent: #635bff;
+      --accent-soft: #eeecff;
+      --good: #1f9d70;
+      --shadow: 0 12px 32px rgba(24, 32, 51, 0.07);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      color: var(--ink);
+      background: var(--canvas);
+      font: 14px/1.5 Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    }
+    header {
+      background: #17182b;
+      color: white;
+      padding: 24px max(28px, calc((100vw - 1280px) / 2));
+    }
+    .eyebrow { color: #a9add0; font-size: 12px; letter-spacing: .12em; text-transform: uppercase; }
+    h1 { margin: 6px 0 4px; font-size: clamp(24px, 4vw, 36px); line-height: 1.15; }
+    .subtitle { color: #c4c7df; margin: 0; }
+    main { max-width: 1280px; margin: 0 auto; padding: 24px 28px 64px; }
+    .control-panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 16px;
+      box-shadow: var(--shadow);
+      margin-bottom: 28px;
+    }
+    .control-toolbar {
+      display:flex;
+      align-items:center;
+      justify-content:space-between;
+      gap:12px;
+      padding-bottom:14px;
+      margin-bottom:14px;
+      border-bottom:1px solid var(--line);
+    }
+    .filters {
+      display: grid;
+      grid-template-columns: 1.3fr 1.3fr repeat(3, .8fr);
+      gap: 12px;
+      align-items: end;
+    }
+    .preset-row { display:flex; flex-wrap:wrap; gap:8px; }
+    .preset-row button { min-height:32px; padding:0 12px; color:var(--accent); background:white; }
+    .refresh-button { min-height:36px; }
+    .profile-filters { display:contents; }
+    label { display: grid; gap: 6px; color: var(--muted); font-size: 12px; font-weight: 600; }
+    input, select, button {
+      min-height: 42px;
+      border-radius: 9px;
+      border: 1px solid var(--line);
+      background: white;
+      color: var(--ink);
+      padding: 0 12px;
+      font: inherit;
+    }
+    button {
+      border-color: var(--accent);
+      background: var(--accent);
+      color: white;
+      font-weight: 700;
+      cursor: pointer;
+      padding-inline: 22px;
+    }
+    button:disabled { cursor: wait; opacity: .65; }
+    a.account-link { color: var(--accent); text-decoration: none; }
+    a.account-link:hover { text-decoration: underline; }
+    .section { margin-top: 28px; }
+    .section-title { margin: 0 0 14px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(12, 1fr); gap: 16px; }
+    .card {
+      grid-column: span 6;
+      min-width: 0;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      padding: 20px;
+      box-shadow: var(--shadow);
+    }
+    .card.kpi { grid-column: span 4; }
+    .card.wide { grid-column: span 12; }
+    .card-head { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
+    .card h3 { margin: 0; font-size: 15px; }
+    .tag {
+      flex: 0 0 auto;
+      border-radius: 999px;
+      color: var(--accent);
+      background: var(--accent-soft);
+      padding: 3px 8px;
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .05em;
+      text-transform: uppercase;
+    }
+    .metric { margin-top: 18px; font-size: 38px; font-weight: 750; letter-spacing: -.04em; }
+    .metric-note { color: var(--muted); font-size: 12px; }
+    .rows { display: grid; gap: 12px; margin-top: 18px; }
+    .row-meta { display: flex; justify-content: space-between; gap: 12px; margin-bottom: 5px; }
+    .bar { height: 8px; overflow: hidden; border-radius: 99px; background: #edf0f5; }
+    .bar > span { display: block; height: 100%; border-radius: inherit; background: var(--accent); }
+    .chart {
+      display: flex;
+      align-items: end;
+      gap: 7px;
+      height: 170px;
+      padding-top: 22px;
+      margin: 10px 0 28px;
+      border-bottom: 1px solid var(--line);
+    }
+    .chart-column { position:relative; flex:1; min-width:5px; height:100%; display:flex; align-items:end; }
+    .chart-column span { width: 100%; min-height: 2px; border-radius: 5px 5px 0 0; background: var(--accent); }
+    .chart-label { position:absolute; left:50%; bottom:-24px; color:var(--muted); font-size:10px; transform:translateX(-50%); white-space:nowrap; }
+    .progress {
+      display: grid;
+      place-items: center;
+      width: 112px;
+      height: 112px;
+      margin: 20px auto 8px;
+      border-radius: 50%;
+      background: conic-gradient(var(--good) var(--progress), #edf0f5 0);
+    }
+    .progress::after {
+      content: attr(data-value);
+      display: grid;
+      place-items: center;
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      background: white;
+      font-size: 22px;
+      font-weight: 750;
+    }
+    .center { text-align: center; color: var(--muted); }
+    .funnel-step { margin-top: 14px; }
+    .funnel-step .bar { height: 18px; }
+    .funnel-step .bar > span { background: linear-gradient(90deg, #635bff, #8c85ff); }
+    .segment-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 18px; }
+    .segment {
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      padding: 14px;
+      background: #fafbfe;
+    }
+    .segment strong { display: block; font-size: 26px; margin: 3px 0; }
+    .segment small { color: var(--muted); }
+    .account-list { margin-top: 10px; color: var(--muted); font-size: 12px; }
+    .retention-wrap { overflow-x: auto; margin-top: 18px; }
+    .retention-table { border-collapse: separate; border-spacing: 4px; min-width: 620px; width: 100%; }
+    .retention-table th { color: var(--muted); font-size: 11px; font-weight: 600; text-align: left; }
+    .retention-table td { min-width: 54px; height: 36px; border-radius: 6px; text-align: center; font-size: 11px; }
+    .heat { color: #23204f; font-weight: 700; }
+    .summary-grid { display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; margin-top: 18px; }
+    .summary-item { border-radius: 9px; padding: 11px; background: #f5f6fa; }
+    .summary-item strong { display: block; font-size: 20px; }
+    .attention-table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    .attention-table th, .attention-table td { padding: 9px; border-bottom: 1px solid var(--line); text-align: left; }
+    .attention-table th { color: var(--muted); font-size: 11px; }
+    .status { display: inline-block; border-radius: 99px; padding: 3px 8px; background: #eef0f5; font-size: 11px; }
+    .status.declined, .status.became_inactive { color: #a33434; background: #fff0f0; }
+    .status.increased, .status.newly_active { color: #167353; background: #eaf8f2; }
+    .delta { margin-top:6px; color:var(--muted); font-size:12px; }
+    .delta.positive { color:#167353; }
+    .delta.negative { color:#a33434; }
+    .feature-row { margin-top:16px; }
+    .feature-row .row-meta strong { color:var(--accent); }
+    .executive-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:16px; }
+    .signal-card { min-width:0; padding:18px; background:var(--surface); border:1px solid var(--line); border-radius:14px; box-shadow:var(--shadow); }
+    .signal-card small { color:var(--muted); font-weight:700; }
+    .signal-card strong { display:block; margin:5px 0 2px; font-size:30px; line-height:1.1; }
+    .signal-card .metric-note { display:block; overflow:hidden; text-overflow:ellipsis; }
+    .message {
+      border: 1px dashed #cfd4de;
+      border-radius: 14px;
+      padding: 36px;
+      color: var(--muted);
+      text-align: center;
+      background: rgba(255,255,255,.55);
+    }
+    .message.error { border-color: #efb9b9; color: #9f3030; background: #fff7f7; }
+    @media (max-width: 980px) {
+      .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .profile-filters label:last-child { grid-column:span 2; }
+      .card, .card.kpi { grid-column: span 12; }
+      .executive-grid { grid-template-columns:repeat(2,minmax(0,1fr)); }
+      .segment-grid, .summary-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 600px) {
+      header { padding-block:20px; }
+      main { padding-inline:16px; }
+      .control-toolbar { align-items:stretch; flex-direction:column; }
+      .filters { grid-template-columns:1fr; }
+      .profile-filters label:last-child { grid-column:auto; }
+      .executive-grid { grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="eyebrow">April · {{ product_name }}</div>
+    <h1>{{ dashboard_name }}</h1>
+    <p class="subtitle">Live semantic reports calculated from the selected event period.</p>
+  </header>
+  <main>
+    <section class="control-panel" aria-label="Dashboard controls">
+      <div class="control-toolbar">
+        <div class="preset-row">
+          <button type="button" data-period-days="30">Last 30 days</button>
+          <button type="button" data-period-days="90">Last 90 days</button>
+          <button type="button" id="previous-period">Previous period</button>
+        </div>
+        <button class="refresh-button" id="load" type="submit" form="filters">Refresh dashboard</button>
+      </div>
+      <form class="filters" id="filters">
+        <label>From <input id="start" type="datetime-local" required></label>
+        <label>To <input id="end" type="datetime-local" required></label>
+        <div id="profile-filters" class="profile-filters"></div>
+      </form>
+    </section>
+    <div id="content" class="message">Loading dashboard…</div>
+  </main>
+  {{ dashboard_bootstrap|json_script:"dashboard-config" }}
+  <script>
+    const config = JSON.parse(document.getElementById("dashboard-config").textContent);
+    const content = document.getElementById("content");
+    const form = document.getElementById("filters");
+    const button = document.getElementById("load");
+    const startInput = document.getElementById("start");
+    const endInput = document.getElementById("end");
+    const profileFilters = document.getElementById("profile-filters");
+    let dashboardGroups = {};
+
+    const escapeHtml = (value) => String(value ?? "").replace(/[&<>'"]/g, (character) => ({
+      "&": "&amp;", "<": "&lt;", ">": "&gt;", "'": "&#39;", '"': "&quot;"
+    })[character]);
+    const formatNumber = (value) => new Intl.NumberFormat().format(value ?? 0);
+    const humanize = (value) => String(value ?? "").replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+    const dateFormatter = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit", month: "short", year: "numeric", timeZone: "UTC"
+    });
+    const shortDateFormatter = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit", month: "short", timeZone: "UTC"
+    });
+    const dateTimeFormatter = new Intl.DateTimeFormat("en-GB", {
+      day: "2-digit", month: "short", year: "numeric",
+      hour: "2-digit", minute: "2-digit", hour12: false,
+      timeZone: "UTC", timeZoneName: "short"
+    });
+    const formatDate = (value) => dateFormatter.format(new Date(value));
+    const formatShortDate = (value) => shortDateFormatter.format(new Date(value));
+    const formatDateTime = (value) => dateTimeFormatter.format(new Date(value));
+    const localInputValue = (date) => {
+      const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
+      return shifted.toISOString().slice(0, 16);
+    };
+    const toIso = (value) => new Date(value).toISOString();
+    const accountLink = (groupKey) => {
+      const path = config.accountUrlTemplate.replace("__group_key__", encodeURIComponent(groupKey));
+      const params = new URLSearchParams({start: toIso(startInput.value), end: toIso(endInput.value)});
+      return `${path}?${params}`;
+    };
+    const groupName = (groupKey) => dashboardGroups[groupKey]?.display_name || groupKey;
+    const accountAnchor = (groupKey) => `<a class="account-link" href="${escapeHtml(accountLink(groupKey))}">${escapeHtml(groupName(groupKey))}</a>`;
+
+    function setDefaultPeriod() {
+      if (config.initialStart && config.initialEnd) {
+        startInput.value = localInputValue(new Date(config.initialStart));
+        endInput.value = localInputValue(new Date(config.initialEnd));
+        return;
+      }
+      const end = new Date();
+      const start = new Date(end);
+      start.setUTCDate(start.getUTCDate() - 30);
+      startInput.value = localInputValue(start);
+      endInput.value = localInputValue(end);
+    }
+
+    function renderProfileFilters() {
+      profileFilters.innerHTML = (config.filterOptions || []).map((option) => `<label>${escapeHtml(option.label)}
+        <select data-profile-property="${escapeHtml(option.property)}"><option value="">All</option>${option.values.map((value) =>
+          `<option value="${escapeHtml(value)}">${escapeHtml(humanize(value))}</option>`).join("")}</select></label>`).join("");
+    }
+
+    function selectedProfileFilters() {
+      return Object.fromEntries([...document.querySelectorAll("[data-profile-property]")]
+        .filter((element) => element.value)
+        .map((element) => [element.dataset.profileProperty, element.value]));
+    }
+
+    function width(value, maximum) {
+      return maximum && value ? Math.max(2, value * 100 / maximum) : 0;
+    }
+
+    function renderKpi(data) {
+      const comparison = data.comparison || {};
+      const change = Number(comparison.change || 0);
+      const direction = change > 0 ? "positive" : change < 0 ? "negative" : "";
+      const comparisonText = comparison.change_percent === null
+        ? `${change >= 0 ? "+" : ""}${formatNumber(change)} vs previous period`
+        : `${comparison.change_percent > 0 ? "+" : ""}${comparison.change_percent}% vs previous period`;
+      return `<div class="metric">${formatNumber(data.value)}</div>
+        <div class="delta ${direction}">${escapeHtml(comparisonText)}</div>`;
+    }
+
+    function renderTrend(data) {
+      const rows = data.rows || [];
+      const maximum = Math.max(0, ...rows.map((row) => row.value));
+      if (!rows.length) return `<div class="center">No matching activity in this period.</div>`;
+      return `<div class="chart" title="${escapeHtml(data.interval)} trend">${rows.map((row, index) =>
+        `<div class="chart-column" title="${escapeHtml(formatDate(row.period_start))} · ${formatNumber(row.value)}">
+          <span style="height:${width(row.value, maximum)}%"></span>${index % 2 === 0 ? `<small class="chart-label">${escapeHtml(formatShortDate(row.period_start))}</small>` : ""}
+        </div>`).join("")}</div>
+        <div class="metric-note">${escapeHtml(humanize(data.interval))}ly totals for the selected period.</div>`;
+    }
+
+    function renderRanking(data) {
+      const allRows = data.rows?.items || [];
+      const rows = allRows.slice(0, 5);
+      const maximum = Math.max(0, ...rows.map((row) => row.value));
+      if (!rows.length) return `<div class="center">No matching accounts in this period.</div>`;
+      return `<div class="rows">${rows.map((row) => `<div>
+        <div class="row-meta"><span>${accountAnchor(row.group_key)}</span><strong>${formatNumber(row.value)}</strong></div>
+        <div class="bar"><span style="width:${width(row.value, maximum)}%"></span></div>
+      </div>`).join("")}</div><div class="metric-note">Top 5 accounts shown for the selected period.</div>`;
+    }
+
+    function renderAdoption(data) {
+      const rate = Number(data.adoption_rate || 0);
+      return `<div class="progress" style="--progress:${Math.min(100, rate)}%" data-value="${rate}%"></div>
+        <div class="center">${formatNumber(data.numerator)} of ${formatNumber(data.denominator)} eligible accounts adopted</div>`;
+    }
+
+    function renderFunnel(data) {
+      const started = data.started_cohort_count || 0;
+      return `<div class="rows">${(data.steps || []).map((step) => `<div class="funnel-step">
+        <div class="row-meta"><span>${escapeHtml(step.label)}</span><strong>${formatNumber(step.cohort_count)} · ${step.conversion_rate_from_start}%</strong></div>
+        <div class="bar"><span style="width:${width(step.cohort_count, started)}%"></span></div>
+      </div>`).join("")}</div>`;
+    }
+
+    function renderRetention(data) {
+      const cohorts = data.cohorts?.items || [];
+      const entityLabel = data.entity_kind === "distinct_id" ? "agents" : "accounts";
+      if (!cohorts.length) return `<div class="center">No ${entityLabel} entered a cohort in this period.</div>`;
+      const longest = Math.max(...cohorts.map((cohort) => cohort.periods.length));
+      const headers = Array.from({length: longest}, (_, index) => `<th>+${index}</th>`).join("");
+      const cohortLabel = data.cohort_mode === "first_seen" ? "First-seen cohort" : "Active account cohort";
+      const rows = cohorts.map((cohort) => `<tr>
+        <th>${escapeHtml(formatDate(cohort.cohort_start))}<br>${formatNumber(cohort.cohort_size)} ${entityLabel}</th>
+        ${cohort.periods.map((period) => {
+          const opacity = .08 + Number(period.retention_rate) / 125;
+          return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_entities ?? period.retained_groups} retained ${entityLabel}">${period.retention_rate}%</td>`;
+        }).join("")}
+      </tr>`).join("");
+      return `<div class="retention-wrap"><table class="retention-table">
+        <thead><tr><th>${cohortLabel}</th>${headers}</tr></thead><tbody>${rows}</tbody>
+      </table></div><div class="metric-note">Each row starts with ${entityLabel} ${data.cohort_mode === "first_seen" ? "first seen" : "active"} in that period and shows how many returned later.</div>`;
+    }
+
+    function renderEngagement(data) {
+      const activeDays = data.measurement === "active_days";
+      const unit = activeDays ? "active days" : "events";
+      const power = activeDays ? data.thresholds.power_min_days : data.thresholds.power_min_events;
+      const active = activeDays ? data.thresholds.active_min_days : data.thresholds.active_min_events;
+      return `<div class="segment-grid">${(data.segments || []).map((segment) => {
+        const names = (segment.groups?.items || []).slice(0, 4).map((item) => escapeHtml(groupName(item.group_key))).join(", ");
+        return `<div class="segment"><small>${escapeHtml(segment.label)}</small><strong>${formatNumber(segment.count)}</strong>
+          <div class="account-list">${names || "No accounts"}</div></div>`;
+      }).join("")}</div>
+      <div class="metric-note">High-frequency: ${power}+ ${unit} · Established: ${active}+ ${unit}${data.thresholds.normalization_days ? `, normalized to ${data.thresholds.normalization_days} days` : ""}.</div>`;
+    }
+
+    function renderActivation(data) {
+      const rows = (data.milestones || []).map((milestone) => `<div class="funnel-step">
+        <div class="row-meta"><span>${escapeHtml(milestone.label)}</span><strong>${formatNumber(milestone.completed_group_count)} · ${milestone.completion_rate}%</strong></div>
+        <div class="bar"><span style="width:${milestone.completion_rate}%"></span></div>
+      </div>`).join("");
+      return `<div class="metric">${data.activation_rate}%</div>
+        <div class="metric-note">${formatNumber(data.activated_group_count)} of ${formatNumber(data.eligible_group_count)} eligible accounts completed every milestone. Milestones can happen in any order.</div>${rows}`;
+    }
+
+    function renderFeatureAudit(data) {
+      const rows = (data.features || []).map((feature) => `<div class="feature-row">
+        <div class="row-meta"><span><strong>${escapeHtml(feature.feature_name)}</strong><br><small>${formatNumber(feature.adopting_group_count)} of ${formatNumber(feature.eligible_group_count)} eligible accounts · ${formatNumber(feature.event_count)} uses</small></span><strong>${feature.adoption_rate}%</strong></div>
+        <div class="bar"><span style="width:${Math.min(100, feature.adoption_rate)}%"></span></div>
+      </div>`).join("");
+      return rows || `<div class="center">No configured feature usage was observed.</div>`;
+    }
+
+    function renderAttentionSection(section) {
+      const comparison = section.reports.find((item) => item.report.type === "period_comparison")?.data;
+      const slipping = section.reports.find((item) => item.report.type === "slipping_away")?.data;
+      if (!comparison && !slipping) return section.reports.map(renderReport).join("");
+      const slippingByKey = Object.fromEntries((slipping?.groups?.items || []).map((item) => [item.group_key, item]));
+      const accounts = (comparison?.accounts?.items || []).filter((account) =>
+        ["declined", "became_inactive", "newly_active", "increased"].includes(account.status) || slippingByKey[account.group_key]
+      );
+      const rows = accounts.map((account) => {
+        const inactive = slippingByKey[account.group_key];
+        const traits = dashboardGroups[account.group_key]?.properties || {};
+        const change = account.change_percent === null ? (account.status === "newly_active" ? "New" : "—") : `${account.change_percent}%`;
+        return `<tr><td><strong>${accountAnchor(account.group_key)}</strong><br><small>${escapeHtml(humanize(traits.contact_center_plan || "Plan unavailable"))}</small></td>
+          <td>${formatNumber(account.previous_events)}</td><td>${formatNumber(account.current_events)}</td><td>${change}</td>
+          <td><span class="status ${escapeHtml(account.status)}">${escapeHtml(humanize(account.status))}</span>${inactive ? `<br><small>Last active ${escapeHtml(formatDate(inactive.last_seen_at))}</small>` : ""}</td></tr>`;
+      }).join("");
+      return `<article class="card wide"><div class="card-head"><h3>Account attention list</h3><span class="tag">usage signals</span></div>
+        <p class="metric-note">Accounts with a material usage change or no recent activity. These signals do not establish cancellation.</p>
+        <table class="attention-table"><thead><tr><th>Account</th><th>Earlier</th><th>Later</th><th>Change</th><th>Signal</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5" class="center">No accounts need attention in this period.</td></tr>`}</tbody></table></article>`;
+    }
+
+    function renderComparison(data) {
+      const summary = data.summary || {};
+      const summaryKeys = ["newly_active", "increased", "steady", "declined", "became_inactive", "dormant"];
+      const summaryHtml = summaryKeys.map((key) => `<div class="summary-item"><small>${escapeHtml(key.replaceAll("_", " "))}</small><strong>${formatNumber(summary[key])}</strong></div>`).join("");
+      const attention = (data.accounts?.items || []).filter((account) => ["declined", "became_inactive", "dormant", "newly_active", "increased"].includes(account.status));
+      const rows = attention.map((account) => `<tr>
+        <td><strong>${accountAnchor(account.group_key)}</strong></td>
+        <td>${formatNumber(account.previous_events)}</td><td>${formatNumber(account.current_events)}</td>
+        <td>${account.change_percent === null ? (account.status === "newly_active" ? "New" : "No activity") : `${account.change_percent}%`}</td>
+        <td><span class="status ${escapeHtml(account.status)}">${escapeHtml(account.status.replaceAll("_", " "))}</span></td>
+      </tr>`).join("");
+      return `<div class="summary-grid">${summaryHtml}</div>
+        <table class="attention-table"><thead><tr><th>Account</th><th>Earlier</th><th>Later</th><th>Change</th><th>Signal</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="5" class="center">No material changes detected.</td></tr>`}</tbody></table>
+        <div class="metric-note">Observed usage signals only. They do not establish churn or cancellation.</div>`;
+    }
+
+    function renderSlippingAway(data) {
+      const rows = (data.groups?.items || []).map((group) => `<tr>
+        <td><strong>${accountAnchor(group.group_key)}</strong></td>
+        <td>${escapeHtml(formatDateTime(group.last_seen_at))}</td>
+        <td>${formatNumber(group.inactive_days)} days</td>
+        <td>${formatNumber(group.prior_event_count)}</td>
+      </tr>`).join("");
+      return `<div class="metric">${formatNumber(data.slipping_group_count)}</div>
+        <div class="metric-note">Previously active accounts with no activity in the last ${formatNumber(data.inactivity_days)} days.</div>
+        <table class="attention-table"><thead><tr><th>Account</th><th>Last seen</th><th>Inactive</th><th>Earlier activity</th></tr></thead>
+        <tbody>${rows || `<tr><td colspan="4" class="center">No accounts are currently slipping away.</td></tr>`}</tbody></table>`;
+    }
+
+    function renderSeatUtilization(data) {
+      const summary = data.summary || {};
+      const rows = (data.accounts?.items || []).map((account) => `<tr>
+        <td><strong>${accountAnchor(account.group_key)}</strong></td>
+        <td>${formatNumber(account.active_seats)} / ${formatNumber(account.licensed_seats)}</td>
+        <td>${account.utilization_rate}%</td>
+        <td>${formatNumber(account.unused_seats)}</td>
+      </tr>`).join("");
+      return `<div class="summary-grid">
+        <div class="summary-item"><small>Utilization</small><strong>${summary.utilization_rate ?? 0}%</strong></div>
+        <div class="summary-item"><small>Active seats</small><strong>${formatNumber(summary.active_seats)}</strong></div>
+        <div class="summary-item"><small>Licensed seats</small><strong>${formatNumber(summary.licensed_seats)}</strong></div>
+        <div class="summary-item"><small>Unused seats</small><strong>${formatNumber(summary.unused_seats)}</strong></div>
+      </div><table class="attention-table"><thead><tr><th>Account</th><th>Active / licensed</th><th>Utilization</th><th>Unused</th></tr></thead>
+      <tbody>${rows || `<tr><td colspan="4" class="center">No licensed-seat data is available.</td></tr>`}</tbody></table>
+      <div class="metric-note">${formatNumber(summary.accounts_with_missing_seat_data)} eligible accounts are missing seat data.</div>`;
+    }
+
+    function renderReport(result) {
+      const type = result.report.type;
+      const typeLabels = {
+        feature_audit: "adoption summary",
+        engagement: "usage tiers",
+      };
+      const typeLabel = type === "retention" && result.data.cohort_mode === "active_period"
+        ? "repeat usage"
+        : (typeLabels[type] || type.replaceAll("_", " "));
+      const renderers = {
+        kpi: renderKpi,
+        trend: renderTrend,
+        ranking: renderRanking,
+        feature_adoption: renderAdoption,
+        funnel: renderFunnel,
+        retention: renderRetention,
+        engagement: renderEngagement,
+        activation: renderActivation,
+        feature_audit: renderFeatureAudit,
+        period_comparison: renderComparison,
+        slipping_away: renderSlippingAway,
+        seat_utilization: renderSeatUtilization,
+      };
+      const body = renderers[type] ? renderers[type](result.data) : `<pre>${escapeHtml(JSON.stringify(result.data, null, 2))}</pre>`;
+      const wide = ["retention", "period_comparison", "slipping_away", "seat_utilization"].includes(type);
+      const showTag = ["retention", "engagement", "feature_audit"].includes(type);
+      return `<article class="card ${type === "kpi" ? "kpi" : ""} ${wide ? "wide" : ""}">
+        <div class="card-head"><h3>${escapeHtml(result.report.name)}</h3>${showTag ? `<span class="tag">${escapeHtml(typeLabel)}</span>` : ""}</div>
+        ${body}
+      </article>`;
+    }
+
+    function renderDashboard(payload) {
+      if (!payload.sections.length) {
+        content.className = "message";
+        content.textContent = "This dashboard has no configured sections.";
+        return;
+      }
+      dashboardGroups = payload.groups || {};
+      const reports = payload.sections.flatMap((section) => section.reports);
+      const activeAccounts = reports.find((item) => item.report.type === "kpi" && item.data.metric === "distinct_group_count");
+      const activation = reports.find((item) => item.report.type === "activation");
+      const engagement = reports.find((item) => item.report.type === "engagement");
+      const slipping = reports.find((item) => item.report.type === "slipping_away");
+      const comparison = reports.find((item) => item.report.type === "period_comparison");
+      const powerSegment = engagement?.data.segments?.find((segment) => segment.key === "power");
+      const power = powerSegment?.count ?? 0;
+      const powerNames = (powerSegment?.groups?.items || []).slice(0, 3).map((item) => groupName(item.group_key)).join(", ");
+      const slippingNames = (slipping?.data.groups?.items || []).slice(0, 3).map((item) => groupName(item.group_key)).join(", ");
+      const activeChange = comparison?.data.summary?.active_change ?? 0;
+      const signals = [
+        {label: "Active accounts", value: activeAccounts?.data.value ?? 0, note: `${activeChange >= 0 ? "+" : ""}${activeChange} versus earlier window`},
+        {label: "Activated accounts", value: activation?.data.activated_group_count ?? 0, note: `${activation?.data.activation_rate ?? 0}% of eligible accounts`},
+        {label: "High-frequency accounts", value: power, note: powerNames || "No high-frequency accounts"},
+        {label: "Slipping away", value: slipping?.data.slipping_group_count ?? 0, note: slippingNames || "No accounts need attention"},
+      ];
+      content.className = "";
+      content.innerHTML = `<section class="section"><h2 class="section-title">Executive signals</h2>
+        <div class="executive-grid">${signals.map((signal) => `<article class="signal-card"><small>${escapeHtml(signal.label)}</small><strong>${formatNumber(signal.value)}</strong><span class="metric-note">${escapeHtml(signal.note)}</span></article>`).join("")}</div></section>` + payload.sections.map((section) => `<section class="section">
+        <h2 class="section-title">${escapeHtml(section.title)}</h2>
+        <div class="grid">${section.key === "needs_attention" ? renderAttentionSection(section) : section.reports.map(renderReport).join("")}</div>
+      </section>`).join("");
+    }
+
+    async function loadDashboard() {
+      button.disabled = true;
+      content.className = "message";
+      content.textContent = "Calculating reports…";
+      const params = new URLSearchParams({
+        product_key: config.productKey,
+        start: toIso(startInput.value),
+        end: toIso(endInput.value),
+        profile_filters: JSON.stringify(selectedProfileFilters()),
+      });
+      try {
+        const response = await fetch(`${config.apiUrl}?${params}`, {credentials: "same-origin"});
+        const payload = await response.json();
+        if (!response.ok) throw new Error(payload.error || "Dashboard request failed.");
+        renderDashboard(payload);
+      } catch (error) {
+        content.className = "message error";
+        content.textContent = error.message;
+      } finally {
+        button.disabled = false;
+      }
+    }
+
+    form.addEventListener("submit", (event) => {
+      event.preventDefault();
+      loadDashboard();
+    });
+    setDefaultPeriod();
+    renderProfileFilters();
+    document.querySelectorAll("[data-period-days]").forEach((element) => element.addEventListener("click", () => {
+      const end = new Date(endInput.value);
+      const start = new Date(end);
+      start.setUTCDate(start.getUTCDate() - Number(element.dataset.periodDays));
+      startInput.value = localInputValue(start);
+      form.requestSubmit();
+    }));
+    document.getElementById("previous-period").addEventListener("click", () => {
+      const start = new Date(startInput.value);
+      const end = new Date(endInput.value);
+      const duration = end - start;
+      endInput.value = localInputValue(start);
+      startInput.value = localInputValue(new Date(start - duration));
+      form.requestSubmit();
+    });
+    loadDashboard();
+  </script>
+</body>
+</html>

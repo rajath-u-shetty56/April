@@ -17,7 +17,8 @@ def test_representative_dataset_slice_flows_through_public_ingestion(project):
         event["properties"]["$group_key"]: event
         for event in dataset.profile_events
         if event["properties"]["$group_key"] in {"acme", "delta"}
-        and event["properties"]["$group_set"]["account_name"] in {"Acme", "Delta"}
+        and event["properties"]["$group_set"]["account_name"]
+        in {"Acme Support", "Delta Learning"}
     }
     for profile in profiles.values():
         response = producer.post("/api/v1/capture/", profile, format="json")
