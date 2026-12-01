@@ -1,0 +1,6 @@
+interface:
+  display_name: "Working on April"
+  short_description: "Build and review April with its architecture and SaaS analytics context"
+  default_prompt: "Use the repository guidance and relevant architecture documents to complete this April task while preserving generic SaaS boundaries."
+policy:
+  allow_implicit_invocation: true
