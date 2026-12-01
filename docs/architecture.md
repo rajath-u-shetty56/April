@@ -273,7 +273,7 @@ The following remain intentionally deferred:
 - ClickHouse or another dedicated analytical store.
 - A production SDK and browser-event collection.
 - A hosted MCP transport and end-user authentication.
-- A product analytics dashboard.
+- A production frontend beyond the current semantic-reporting demo.
 - A separate `Product` or `DeploymentEnvironment` model.
 - A strict event-schema registry.
 - Cross-product identity resolution for users whose IDs differ by product.
