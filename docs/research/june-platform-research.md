@@ -1,12 +1,14 @@
 # June platform research
 
-Last reviewed: November 1, 2026
+Last reviewed: December 1, 2026
 
 ## Why this document exists
 
-This document records what we learned about June before designing April's SaaS analytics layer and the disposable Contact Center prototype.
+This document records what we learned about June while designing April's generic SaaS analytics
+layer and validating it with a disposable product template.
 
-The goal is to preserve the research separately from any prototype. The prototype may be discarded; these findings should not be.
+The goal is to preserve the research separately from any implementation experiment. An individual
+prototype may be discarded; these findings should not be.
 
 The document separates:
 
@@ -65,6 +67,10 @@ June's SDK followed a Segment-style API:
 - `identify` associates traits with a user;
 - `group` associates a user with an account, workspace, organization, or another B2B grouping and records group traits.
 
+For account-level attribution, June expected stable user and group identifiers to be supplied by the
+producer. Its Segment setup guidance recommended including group context on tracked events and using
+the same identifiers in identify and group calls so user, company, and event data could be reconciled.
+
 June recommended tracking a small set of important backend business events rather than every possible UI interaction. Its tracking-plan guidance suggested concentrating on important workflows, a limited number of events, and useful user/company traits.
 
 Sources:
@@ -72,6 +78,7 @@ Sources:
 - [June SQL Explorer and published schema](https://help.june.so/en/articles/7229521-how-to-use-sql-to-explore-your-data-in-june)
 - [June Node SDK](https://www.npmjs.com/package/@june-so/analytics-node)
 - [How to track your customers](https://help.june.so/en/articles/6816482-how-to-track-your-customers)
+- [Segment setup](https://help.june.so/en/articles/5988266-segment-setup)
 
 ### Inference
 
@@ -79,7 +86,8 @@ June's raw storage remained generic enough to accept data from different product
 
 ### Recommendation for April
 
-Keep the generic event foundation. Do not redesign every event around Contact Center or around one SaaS report.
+Keep the generic event foundation. Do not redesign every event around one product template or one
+SaaS report.
 
 ## 2. Source normalization
 
@@ -128,7 +136,8 @@ June had a logical semantic/report configuration layer, even though its exact in
 
 ### Recommendation for April
 
-Do not create a custom MCP tool or database metric for every HappyFox question. Define reusable behavior and audience conditions, then apply a smaller set of deterministic SaaS calculations.
+Do not create a custom MCP tool or database metric for every product question. Define reusable
+behavior and audience conditions, then apply a smaller set of deterministic SaaS calculations.
 
 ## 4. Active users and active companies
 
@@ -145,7 +154,8 @@ Sources:
 
 ### Recommendation for April
 
-The definition of an active Contact Center account must be explicit. For example, it might mean at least one connected call, rather than any administrative event.
+The definition of an active account must be explicit. For example, it might mean performing at least
+one core product action rather than merely generating an administrative event.
 
 ## 5. New users
 
@@ -159,7 +169,7 @@ Source:
 
 ### Recommendation for April
 
-We should distinguish first appearance in the dataset from first meaningful Contact Center use.
+Distinguish first appearance in the dataset from first meaningful product use.
 
 ## 6. Retention
 
@@ -181,7 +191,8 @@ Sources:
 
 ### Recommendation for April
 
-For Contact Center, retained accounts could mean accounts that connected calls in both the entry and returning periods. The prototype should let us test whether that is more meaningful than using any Contact Center event.
+For a product template, retained accounts could mean accounts that performed a configured core action
+in both the entry and returning periods. Test whether that is more meaningful than using any event.
 
 ## 7. Power users and power companies
 
@@ -196,10 +207,10 @@ Sources:
 
 ### Recommendation for April
 
-Contact Center power usage may need at least two views:
+Power usage may need at least two views:
 
 - breadth or consistency: number of active days;
-- depth or volume: connected calls, active agents, or feature uses.
+- depth or volume: core actions, active users, or feature uses.
 
 We should not label the highest-volume caller a power customer without defining what power usage means.
 
@@ -227,17 +238,17 @@ A product feature did not have to equal one raw event. June needed a reusable ma
 
 ### Recommendation for April
 
-Define Contact Center behaviors such as:
+Define reusable product behaviors such as:
 
 ```text
-Supervisor assistance
-    listen_started OR whisper_started OR barge_started
+Collaboration feature
+    collaboration_started OR review_started
 
-Successful call
-    call_connected
+Successful workflow
+    workflow_completed
 
-Completed transfer
-    call_transfer_completed
+Advanced feature use
+    advanced_feature_used
 ```
 
 These definitions can be reused by reports without changing the raw event schema.
@@ -261,9 +272,9 @@ Sources:
 
 ### Recommendation for April
 
-For Contact Center:
+For a SaaS product:
 
-- a call workflow is an ordered funnel;
+- an onboarding or task workflow can be an ordered funnel;
 - account onboarding may be an activation checklist;
 - the two should not be forced into the same calculation.
 
@@ -330,7 +341,10 @@ Sources:
 
 ### Recommendation for April
 
-April should rely on an explicit account group supplied with each event. For the current HappyFox investigation, the proposed account group key is the Helpdesk subdomain, subject to the organizational assumption that it remains immutable.
+April should rely on an explicit, stable account group key supplied with each event. The producer is
+responsible for selecting an immutable identifier and using it consistently across related event,
+identify, and group calls. Human-readable names and mutable domains belong in group properties, not
+in the identity contract.
 
 ## 13. Traits and current profile state
 
@@ -532,11 +546,14 @@ There were two possible audiences for a June dashboard:
 1. The SaaS company's own teams, using analytics across all customers.
 2. One customer of that SaaS company, viewing only its own account's usage.
 
-For HappyFox, the second case could mean an Acme administrator seeing only Acme's Contact Center usage, adoption, active agents, and trends.
+In the second case, a customer administrator could see only their own account's usage, adoption,
+active users, and trends.
 
 ### Recommendation for April
 
-This is a possible future capability, not the current primary goal. April's first Contact Center prototype should focus on internal HappyFox PM and Customer Success use. External customer dashboards should not silently expand the first prototype's scope.
+This is a possible future capability, not the current primary goal. April should first validate
+internal Product and Customer Success use. External customer dashboards should not silently expand
+the initial scope.
 
 ## 20. Benchmarks and interpretation
 
@@ -556,7 +573,7 @@ Separate a calculation from its interpretation:
 
 ```text
 Calculation
-    Contact Center adoption = 62%
+    Feature adoption = 62%
 
 Interpretation
     Below an approved internal target of 70%
@@ -610,9 +627,10 @@ CRM actions and customer-facing portals
 
 This is product-positioning evidence, not proof of June's internal database migrations.
 
-## 22. What the Contact Center prototype should validate
+## 22. What a product template should validate
 
-The disposable HTML should not hardcode finished metric values. It should derive them from a fixed mock dataset and explicit semantic definitions.
+A product template should not hardcode finished metric values. It should derive them from event data
+and explicit semantic definitions.
 
 It should test at least:
 
@@ -625,7 +643,7 @@ It should test at least:
 7. Can the same semantic definitions serve PM and Customer Success views?
 8. Can explanations show the numerator, denominator, period, population, and data limitations?
 9. What happens when data is late, missing, duplicated, renamed, or introduced in a newer schema version?
-10. Can a new reasonable question be answered without adding HappyFox-specific backend code?
+10. Can a new reasonable question be answered without adding product-specific backend code?
 
 ## 23. Minimal semantic concepts to explore
 
@@ -672,15 +690,18 @@ We should not copy speculative internals. We should reproduce the useful behavio
 
 ## 25. Current direction for April
 
-The current proposed direction is:
+The current direction is:
 
 1. Keep April's generic event, property, identity, and group foundation.
-2. Scope the product discovery exercise to Contact Center.
-3. Build a disposable HTML prototype before adding production semantic models.
-4. Use the prototype to compare PM and Customer Success workflows over the same data.
-5. Make calculations deterministic and explanations inspectable.
-6. Stress-test the experience with incomplete data, changing event properties, historical state, and new questions.
-7. Only then decide which semantic concepts belong in the production schema.
+2. Keep ingestion and event catalogs generic; configure product meaning in the semantic layer.
+3. Use behaviors, audiences, features, reports, and dashboards as reviewed semantic definitions.
+4. Reuse the same deterministic reporting services for the UI and MCP interface.
+5. Make calculations, populations, time bases, and explanations inspectable.
+6. Validate each new product through configuration and representative data before adding a new shared
+   platform primitive.
+7. Stress-test incomplete data, evolving properties, late events, historical state, and new questions.
 
-The immediate goal remains an internal product analytics experience for HappyFox teams. Customer-facing portals, CRM synchronization, automated alerts, and Sales workflows are useful evidence from June, but they remain optional later extensions unless explicitly brought into scope.
+The immediate goal is an internal analytics experience for B2B SaaS teams. Customer-facing portals,
+CRM synchronization, automated alerts, and Sales workflows are supported directions from the June
+research, but remain optional extensions unless explicitly brought into scope.
 
