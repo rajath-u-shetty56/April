@@ -310,6 +310,19 @@ uv run pytest
 
 The current suite contains 234 tests.
 
+For an optional black-box check against a running Django server, set the same
+`ANALYTICS_BASE_URL` and `ANALYTICS_INGESTION_KEY` used by the mock loader, then run:
+
+```bash
+uv run python scripts/black_box_ingestion_edge_cases.py
+```
+
+This script uses only the public HTTP endpoints. It exercises successful ingestion,
+retries, UUID conflicts, validation failures, group updates, bulk behavior,
+authentication, request limits, and concurrent identical requests. It creates test
+events in the selected project, so use a disposable local project when a clean demo
+dataset matters.
+
 ## API summary
 
 Staff management endpoints:

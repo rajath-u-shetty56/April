@@ -18,9 +18,7 @@ analytics_platform
 ```
 
 The event envelope is defined in `ingestion/contracts.py`. This is the common
-structure that every product uses when it sends an event. The import in
-`event_catalog/contracts.py` remains only for backward compatibility with older
-code.
+structure that every product uses when it sends an event.
 
 ## How an event is ingested
 
@@ -263,20 +261,24 @@ through the event's `groups` data.
 Queries must always include a project context. This prevents data from one
 project from being mixed with another project accidentally.
 
-## Not implemented yet
+## Current scope and deferred work
 
-The current code covers the catalog and synchronous ingestion foundation. It
-does not yet include:
+The current code includes the catalog, synchronous ingestion, generic event
+queries, group analytics, comparison queries, and a read-only local MCP. The MCP
+uses deterministic tools rather than generating or executing arbitrary SQL.
 
-- Product analytics queries.
-- Metric or semantic definitions.
-- MCP tools.
-- A queue-based ingestion pipeline.
-- A separate `Product` model.
-- A `DeploymentEnvironment` model.
+The following remain intentionally deferred:
+
+- A queue-based ingestion pipeline and ingestion backpressure.
+- ClickHouse or another dedicated analytical store.
+- A production SDK and browser-event collection.
+- A hosted MCP transport and end-user authentication.
+- A product analytics dashboard.
+- A separate `Product` or `DeploymentEnvironment` model.
 - A strict event-schema registry.
-- Cross-product user identity matching.
+- Cross-product identity resolution for users whose IDs differ by product.
+- Data-retention, privacy-deletion, and archival workflows.
 
-These are intentionally outside the current phase. They can be added later
-without changing the basic event envelope or the separation between the Django
-apps.
+These can be considered when production volume or product requirements justify
+them. They are not required for validating the current event model and analytics
+semantics with the deterministic mock dataset.

@@ -60,10 +60,13 @@ never stores sample values. Null plus one concrete type remains nullable without
 a conflict; a conflict requires multiple incompatible non-null types. This
 catalog does not make ingestion reject mixed property shapes.
 
-`version` is optional producer-controlled metadata. Both `1` and `"1"` are stored
-without version validation, preserving the existing Contact Center convention.
-Adding an optional property does not need a new version; increment it for breaking
-meaning or property-type changes. A different business action gets a new event name.
+`version` is optional producer-controlled metadata inside `properties`. It is not
+a top-level envelope field; a top-level `version` is rejected like any other
+unknown envelope field. Both `1` and `"1"` are stored without version validation,
+preserving the existing Contact Center convention. Producers should choose one
+type and use it consistently. Adding an optional property does not need a new
+version; increment it for breaking meaning or property-type changes. A different
+business action gets a new event name.
 
 ## Group associations and current properties
 
