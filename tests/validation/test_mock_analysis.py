@@ -100,8 +100,8 @@ def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(project)
     assert result["validation"]["event_count"] == (
         len(dataset.profile_events) + len(dataset.behavioral_events)
     )
-    assert result["validation"]["groupidentify_count"] == 13
-    assert result["validation"]["group_profile_count"] == 10
+    assert result["validation"]["groupidentify_count"] == 36
+    assert result["validation"]["group_profile_count"] == 32
     assert result["validation"]["event_definitions_by_product"] == {
         "bi": 4,
         "contact_center": 13,
@@ -115,7 +115,7 @@ def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(project)
     assert result["product_event_activity"]["rows"]["returned_count"] > 0
     assert result["product_activity_comparison"]["comparison"]["current"]["returned_count"] > 0
     assert result["group_state"]["state_basis"] == "period_end"
-    assert result["group_state"]["groups"]["returned_count"] == 10
+    assert result["group_state"]["groups"]["returned_count"] == 32
 
     activity = result["cross_product_activity"]
     assert activity["match"] == "all"

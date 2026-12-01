@@ -170,14 +170,14 @@ uv run python scripts/mock_analytics_dataset.py
 Expected counts:
 
 ```text
-13 group-profile events
-3514 behavioral events
-3527 total events
-10 account group profiles
+36 group-profile events
+11123 behavioral events
+11159 total events
+32 account group profiles
 24 event definitions
 ```
 
-The successful ingestion response should report `3527` created events and no rejected events. The
+The successful ingestion response should report `11159` created events and no rejected events. The
 dataset uses deterministic UUIDs, so running the command again should report all events as
 duplicates rather than inserting another copy.
 
@@ -193,7 +193,7 @@ A successful result contains:
 "assertion_failures": []
 ```
 
-The dataset covers Helpdesk, Contact Center, BI, and Rise between July 5 and September 14, 2026.
+The dataset covers Helpdesk, Contact Center, BI, and Rise between July 5 and September 19, 2026.
 Its historical entitlement results depend on the included, correctly timestamped `$groupidentify`
 history.
 
@@ -251,6 +251,8 @@ The MCP exposes these generic tools:
 - `discover_analytics_catalog`
 - `discover_semantic_reporting`
 - `run_semantic_dashboard`
+- `run_semantic_report`
+- `get_account_health`
 - `query_events`
 - `analyze_group_state`
 - `query_group_activity`
