@@ -31,6 +31,7 @@ from analytics_platform.semantics.query_compiler import (
 from analytics_platform.semantics.reporting_contracts import (
     ReportConfigurationError,
     validate_dashboard_layout,
+    validate_dashboard_profile_filters,
     validate_report_configuration,
 )
 from analytics_platform.semantics.services import (
@@ -145,7 +146,12 @@ def execute_dashboard(
         validate_dashboard_layout(dashboard.layout)
     except ReportConfigurationError as error:
         raise AnalyticsInputError("published dashboard layout is invalid") from error
-    profile_filters = profile_filters or {}
+    try:
+        profile_filters = validate_dashboard_profile_filters(
+            {} if profile_filters is None else profile_filters
+        )
+    except ReportConfigurationError as error:
+        raise AnalyticsInputError(str(error)) from error
     group_scope = _dashboard_group_scope(project, dashboard.layout, profile_filters)
     sections = []
     for section in dashboard.layout["sections"]:
@@ -405,6 +411,11 @@ def discover_semantic_reporting(
             "description": dashboard.description,
             "product_key": dashboard.product_key,
             "sections": dashboard.layout["sections"],
+            **(
+                {"filter_properties": dashboard.layout["filter_properties"]}
+                if dashboard.layout.get("filter_properties")
+                else {}
+            ),
         }
         for dashboard in dashboards[:limit]
     ]
@@ -1486,8 +1497,6 @@ def _dashboard_group_scope(project, layout, profile_filters):
     allowed = set(layout.get("filter_properties", []))
     if not allowed or any(key not in allowed for key in profile_filters):
         raise AnalyticsInputError("dashboard filter is not configured")
-    if any(not isinstance(value, str) or not value.strip() for value in profile_filters.values()):
-        raise AnalyticsInputError("dashboard filter values must be nonblank strings")
     group_type = layout["group_type"]
     condition = {
         "all": [

@@ -2,6 +2,11 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from rest_framework import serializers
 
+from analytics_platform.semantics.reporting_contracts import (
+    ReportConfigurationError,
+    validate_dashboard_profile_filters,
+)
+
 
 class TimezoneAwareDateTimeField(serializers.DateTimeField):
     default_error_messages = {
@@ -24,14 +29,7 @@ class DashboardResultQuerySerializer(serializers.Serializer):
     profile_filters = serializers.JSONField(default=dict, binary=True)
 
     def validate_profile_filters(self, value):
-        if not isinstance(value, dict) or len(value) > 10:
-            raise serializers.ValidationError("Must be an object with at most 10 filters.")
-        if any(
-            not isinstance(key, str)
-            or not key.strip()
-            or not isinstance(item, str)
-            or not item.strip()
-            for key, item in value.items()
-        ):
-            raise serializers.ValidationError("Filter names and values must be nonblank strings.")
-        return value
+        try:
+            return validate_dashboard_profile_filters(value)
+        except ReportConfigurationError as error:
+            raise serializers.ValidationError(str(error)) from error

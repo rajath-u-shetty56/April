@@ -1,12 +1,14 @@
+import json
 from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
-from asgiref.sync import sync_to_async
+from asgiref.sync import async_to_sync, sync_to_async
 from django.conf import settings
 from django.db import connection, connections, transaction
 from mcp.client import Client
 from pydantic import ValidationError
+from rest_framework.test import APIClient
 
 from analytics_platform.event_catalog.models import EventDefinition, EventPropertyDefinition
 from analytics_platform.events.models import Event
@@ -574,3 +576,64 @@ def test_analytics_statement_timeout_resets_at_transaction_boundary():
 
     assert inside_matches_configured_value is True
     assert after == before
+
+
+def test_dashboard_profile_filters_match_http(project, django_user_model):
+    _seed_semantic_dashboard(project)
+    dashboard = DashboardDefinition.objects.get(project=project, key="pm_overview")
+    dashboard.layout |= {"group_type": "account", "filter_properties": ["plan"]}
+    dashboard.save(update_fields=["layout"])
+    for account, plan in (("acme", "pro"), ("bravo", "basic")):
+        GroupProfile.objects.create(
+            project=project, group_type="account", group_key=account, properties={"plan": plan}
+        )
+    _event(
+        project,
+        "call_initiated",
+        "2026-01-10T00:00:00+00:00",
+        {"account": "bravo"},
+        {"product": "contact_center"},
+        distinct_id="agent:2",
+    )
+    staff = django_user_model.objects.create_user(username="filter-test", is_staff=True)
+    api = APIClient()
+    api.force_authenticate(staff)
+    params = {
+        "product_key": "contact_center",
+        "start": "2026-01-01T00:00:00Z",
+        "end": "2026-02-01T00:00:00Z",
+    }
+    endpoint = f"/api/v1/projects/{project.pk}/dashboards/pm_overview/results/"
+    filters = {"plan": "pro"}
+    expected = api.get(endpoint, {**params, "profile_filters": json.dumps(filters)})
+    assert expected.status_code == 200
+    assert expected.json()["sections"][0]["reports"][0]["data"]["value"] == 1
+
+    async def check_mcp():
+        async with Client(create_server(project.pk)) as client:
+            discovery = await client.call_tool("discover_semantic_reporting", {})
+            arguments = {**params, "dashboard_key": dashboard.key}
+            filtered = await client.call_tool(
+                "run_semantic_dashboard",
+                {**arguments, "profile_filters": filters},
+            )
+            unknown = await client.call_tool(
+                "run_semantic_dashboard",
+                {**arguments, "profile_filters": {"unknown": "pro"}},
+            )
+            oversized = await client.call_tool(
+                "run_semantic_dashboard",
+                {**arguments, "profile_filters": {f"field{i}": "pro" for i in range(11)}},
+            )
+            unfiltered = await client.call_tool("run_semantic_dashboard", arguments)
+        return discovery, filtered, unknown, oversized, unfiltered
+
+    discovery, filtered, unknown, oversized, unfiltered = async_to_sync(check_mcp)()
+    assert not filtered.is_error, filtered.content
+    assert filtered.structured_content == expected.json()
+    assert discovery.structured_content["dashboards"]["items"][0]["filter_properties"] == ["plan"]
+    assert unknown.is_error
+    assert "dashboard filter is not configured" in str(unknown.content)
+    assert oversized.is_error
+    assert not unfiltered.is_error, unfiltered.content
+    assert unfiltered.structured_content["sections"][0]["reports"][0]["data"]["value"] == 2

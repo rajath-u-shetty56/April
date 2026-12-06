@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from datetime import datetime
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from django.conf import settings
@@ -12,7 +12,7 @@ from django.db import connection, connections, transaction
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.analytics.group_queries import (
@@ -66,6 +66,7 @@ from analytics_platform.semantics.reporting import (
 )
 from analytics_platform.semantics.reporting import execute_dashboard as execute_dashboard_service
 from analytics_platform.semantics.reporting import execute_report as execute_report_service
+from analytics_platform.semantics.reporting_contracts import MAX_DASHBOARD_PROFILE_FILTERS
 
 logger = logging.getLogger("analytics.mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -222,12 +223,17 @@ def create_server(project_id: UUID) -> MCPServer:
         start: str,
         end: str,
         limit: int = 50,
+        profile_filters: Annotated[
+            dict[str, str], Field(max_length=MAX_DASHBOARD_PROFILE_FILTERS)
+        ] | None = None,
     ) -> SemanticDashboardOutput:
         """Execute one published semantic dashboard for an explicit half-open time window.
 
         The result is the same ordered KPI, trend, ranking, adoption, and funnel structure used
-        by April's dashboard UI. Metric meaning comes from published semantic definitions, so the
-        model should explain the returned evidence rather than reinterpret or recalculate it.
+        by April's dashboard UI. The optional profile_filters map accepts exact matches against
+        current profile values for fields listed by discover_semantic_reporting. Use the same
+        dates, limit, and filters as the dashboard.
+        The model should explain the returned evidence rather than reinterpret or recalculate it.
         """
         period = _period(start, end)
         return _execute(
@@ -238,6 +244,7 @@ def create_server(project_id: UUID) -> MCPServer:
                     dashboard_key=dashboard_key,
                     period=period,
                     limit=limit,
+                    profile_filters=profile_filters,
                 )
             ),
             project_id,

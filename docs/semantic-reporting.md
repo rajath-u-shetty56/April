@@ -96,6 +96,15 @@ dashboard definition. Contact Center currently exposes customer segment, plan, a
 status. Filters scope every report in the dashboard, including KPIs, retention, activation,
 feature adoption, funnels, and risk signals.
 
+Dashboard discovery lists configured `filter_properties` when present. Pass an optional
+`profile_filters` object to `run_semantic_dashboard`, for example
+`{"segment": "enterprise"}`. The HTTP result endpoint accepts the same object as a JSON
+query parameter. Both invoke the shared dashboard runner, which applies exact matches against
+current group profiles. Use the same project, product, dashboard, period, limit, and filters
+when comparing results or following up from a filtered dashboard. An MCP call does not
+automatically inherit the state of an open dashboard.
+
+
 ## Current boundary
 
 There is no remote end-user authentication model or final customer-facing

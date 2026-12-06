@@ -5,6 +5,8 @@ class ReportConfigurationError(ValueError):
     """Raised when a published report or dashboard configuration is invalid."""
 
 
+MAX_DASHBOARD_PROFILE_FILTERS = 10
+
 REPORT_TYPES = frozenset(
     {
         "kpi",
@@ -207,6 +209,22 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         raise ReportConfigurationError("Funnel correlation is required.")
     if correlation["kind"] == "property":
         _nonblank(correlation.get("property_name"), "correlation.property_name")
+
+
+def validate_dashboard_profile_filters(filters: object) -> dict[str, str]:
+    if not isinstance(filters, dict) or len(filters) > MAX_DASHBOARD_PROFILE_FILTERS:
+        raise ReportConfigurationError(
+            f"Must be an object with at most {MAX_DASHBOARD_PROFILE_FILTERS} filters."
+        )
+    if any(
+        not isinstance(key, str)
+        or not key.strip()
+        or not isinstance(value, str)
+        or not value.strip()
+        for key, value in filters.items()
+    ):
+        raise ReportConfigurationError("Filter names and values must be nonblank strings.")
+    return filters
 
 
 def validate_dashboard_layout(layout: object) -> None:
