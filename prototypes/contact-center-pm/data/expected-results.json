@@ -1,0 +1,33 @@
+{
+  "as_of": "2026-10-01T00:00:00.000Z",
+  "acceptance": {
+    "listen_adoption": {
+      "report": "feature_adoption",
+      "feature": "supervisor_listen",
+      "value": 63.63636363636363,
+      "membership_field": "adopting_accounts",
+      "accounts": ["acme", "bravo", "charlie", "foxtrot", "golf", "india", "juliet"]
+    },
+    "summary_depth": {
+      "report": "feature_depth",
+      "feature": "ai_call_summary",
+      "value": 2,
+      "membership_field": "counts_by_account",
+      "accounts": { "acme": 3, "bravo": 2, "charlie": 1, "echo": 2, "foxtrot": 1, "golf": 5, "india": 2, "juliet": 2, "lima": 1 }
+    },
+    "transfer_stickiness": {
+      "report": "feature_stickiness",
+      "feature": "call_transfer",
+      "value": 80,
+      "membership_field": "sticky_accounts",
+      "accounts": ["acme", "bravo", "golf", "juliet"]
+    },
+    "whisper_abandonment": {
+      "report": "feature_abandonment",
+      "feature": "supervisor_whisper",
+      "value": 30,
+      "membership_field": "abandoned_accounts",
+      "accounts": ["delta", "foxtrot", "lima"]
+    }
+  }
+}

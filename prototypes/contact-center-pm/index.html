@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Contact Center product health</title>
+    <meta name="description" content="Disposable Contact Center PM analytics prototype">
+    <link rel="stylesheet" href="./styles.css">
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">April · Contact Center</p>
+        <h1>Product health</h1>
+        <p class="lede">Understand which capabilities customers adopt, return to, and leave behind.</p>
+      </div>
+      <div class="prototype-badge">Prototype · mock data</div>
+    </header>
+
+    <main>
+      <section class="filters panel" aria-labelledby="filter-heading">
+        <div class="section-heading">
+          <div><p class="eyebrow">Review scope</p><h2 id="filter-heading">Choose the customer population</h2></div>
+          <button id="reset-filters" class="quiet-button" type="button">Reset</button>
+        </div>
+        <div class="filter-grid">
+          <label>Analysis through <input data-testid="end-date-filter" id="end-date" type="date" value="2026-09-30"></label>
+          <label>Window <select data-testid="window-filter" id="window-filter"></select></label>
+          <label>Audience <select data-testid="audience-filter" id="audience-filter"></select></label>
+          <label>Plan <select data-testid="plan-filter" id="plan-filter"><option value="all">All plans</option></select></label>
+          <label>Segment <select data-testid="segment-filter" id="segment-filter"><option value="all">All segments</option></select></label>
+          <label>Feature <select data-testid="feature-filter" id="feature-filter"><option value="all">All features</option></select></label>
+        </div>
+      </section>
+
+      <section data-testid="quality-summary" id="quality-summary" class="quality panel" aria-live="polite"></section>
+
+      <section aria-labelledby="landscape-heading">
+        <div class="section-heading spacious">
+          <div><p class="eyebrow">Feature landscape</p><h2 id="landscape-heading">Where customers find value</h2></div>
+          <p class="section-note">Adoption and depth use the last 30 days.</p>
+        </div>
+        <div id="metric-cards" data-testid="metric-cards" class="metric-grid" aria-live="polite"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="matrix-heading">
+        <div class="section-heading">
+          <div><p class="eyebrow">Relative position</p><h2 id="matrix-heading">Adoption × depth</h2></div>
+          <p id="matrix-thresholds" class="section-note"></p>
+        </div>
+        <div class="matrix-wrap">
+          <div class="matrix-label y-label">Higher depth</div>
+          <div id="feature-matrix" class="matrix" role="group" aria-label="Feature adoption and usage depth matrix"></div>
+          <div class="matrix-label x-label">Higher adoption →</div>
+        </div>
+      </section>
+
+      <section aria-labelledby="ongoing-heading">
+        <div class="section-heading spacious">
+          <div><p class="eyebrow">Ongoing usage</p><h2 id="ongoing-heading">Are customers returning—or stopping?</h2></div>
+          <p class="section-note">Stickiness uses complete calendar weeks. Abandonment compares equal 30-day windows.</p>
+        </div>
+        <div class="ongoing-grid">
+          <article class="panel"><h3>Weekly stickiness</h3><p class="muted">Used this complete week and in at least 3 of the prior 4 weeks.</p><div id="stickiness-chart" class="bar-list"></div></article>
+          <article class="panel"><h3>Observed abandonment</h3><p class="muted">Used previously, remained eligible, then had no observed use.</p><div id="abandonment-chart" class="bar-list"></div></article>
+        </div>
+      </section>
+    </main>
+
+    <dialog data-testid="evidence-drawer" id="evidence-dialog" class="evidence-dialog" aria-labelledby="evidence-title">
+      <div class="dialog-head"><div><p class="eyebrow">Metric evidence</p><h2 id="evidence-title">Details</h2></div><button id="close-evidence" class="icon-button" aria-label="Close evidence">×</button></div>
+      <div id="evidence-content"></div>
+    </dialog>
+
+    <template id="loading-template"><div class="loading">Calculating from mock events…</div></template>
+    <script type="module" src="./app.mjs"></script>
+  </body>
+</html>
