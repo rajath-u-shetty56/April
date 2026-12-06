@@ -352,6 +352,16 @@
       </div>`).join("")}</div>`;
     }
 
+    function renderPowerUsage(data) {
+      if (!data.window) return `<div class="center">Select a period containing ${data.window_days} complete UTC days.</div>`;
+      if (!data.active_entities) return '<div class="center">No qualifying activity in this window.</div>';
+      return `<div class="metric-note">${formatNumber(data.active_entities)} active over ${data.window_days} complete days through ${escapeHtml(formatDate(data.window.end))} (exclusive)</div>
+        <div class="rows">${data.rows.map((row) => `<div class="funnel-step">
+          <div class="row-meta"><span>${row.active_days} days</span><strong>${formatNumber(row.entity_count)} · ${row.percentage}%</strong></div>
+          <div class="bar"><span style="width:${row.percentage}%"></span></div>
+        </div>`).join("")}</div>`;
+    }
+
     function renderRetention(data) {
       const cohorts = data.cohorts?.items || [];
       const entityLabel = data.entity_kind === "distinct_id" ? "agents" : "accounts";
@@ -366,8 +376,12 @@
           return `<td class="heat" style="background:rgba(99,91,255,${opacity})" title="${period.retained_entities ?? period.retained_groups} retained ${entityLabel}">${period.retention_rate}%</td>`;
         }).join("")}
       </tr>`).join("");
+      const aggregate = (data.aggregate || []).slice(0, longest);
+      const summary = aggregate.length ? `<tr><th>Weighted retention</th>${aggregate.map((period) =>
+        `<td title="${formatNumber(period.retained_entities)} of ${formatNumber(period.cohort_size)}">${period.retention_rate}%</td>`
+      ).join("")}</tr>` : "";
       return `<div class="retention-wrap"><table class="retention-table">
-        <thead><tr><th>${cohortLabel}</th>${headers}</tr></thead><tbody>${rows}</tbody>
+        <thead><tr><th>${cohortLabel}</th>${headers}</tr></thead><tbody>${summary}${rows}</tbody>
       </table></div><div class="metric-note">Each row starts with ${entityLabel} ${data.cohort_mode === "first_seen" ? "first seen" : "active"} in that period and shows how many returned later.</div>`;
     }
 
@@ -396,6 +410,7 @@
     function renderFeatureAudit(data) {
       const rows = (data.features || []).map((feature) => `<div class="feature-row">
         <div class="row-meta"><span><strong>${escapeHtml(feature.feature_name)}</strong><br><small>${formatNumber(feature.adopting_group_count)} of ${formatNumber(feature.eligible_group_count)} eligible accounts · ${formatNumber(feature.event_count)} uses</small></span><strong>${feature.adoption_rate}%</strong></div>
+        ${"popularity_rate" in feature ? `<div class="metric-note">Popularity ${feature.popularity_rate ?? "—"}${feature.popularity_rate == null ? "" : "%"} · Active-day frequency ${feature.frequency_rate ?? "—"}${feature.frequency_rate == null ? "" : "%"}</div>` : ""}
         <div class="bar"><span style="width:${Math.min(100, feature.adoption_rate)}%"></span></div>
       </div>`).join("");
       return rows || `<div class="center">No configured feature usage was observed.</div>`;
@@ -488,6 +503,7 @@
         funnel: renderFunnel,
         retention: renderRetention,
         engagement: renderEngagement,
+        power_usage: renderPowerUsage,
         activation: renderActivation,
         feature_audit: renderFeatureAudit,
         period_comparison: renderComparison,

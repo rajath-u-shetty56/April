@@ -14,6 +14,7 @@ REPORT_TYPES = frozenset(
         "funnel",
         "retention",
         "engagement",
+        "power_usage",
         "period_comparison",
         "slipping_away",
         "seat_utilization",
@@ -46,6 +47,14 @@ def validate_report_configuration(report_type: str, config: object) -> None:
             "month",
         }:
             raise ReportConfigurationError("Trend interval must be day, week, or month.")
+        if report_type == "trend":
+            mode = config.get("cohort_mode", "active_period")
+            if mode not in ("active_period", "first_seen"):
+                raise ReportConfigurationError("Unsupported trend cohort mode.")
+            if mode == "first_seen" and metric == "event_count":
+                raise ReportConfigurationError(
+                    "First-seen trends require a distinct entity metric."
+                )
         if report_type == "ranking" and config.get("direction", "desc") not in {"asc", "desc"}:
             raise ReportConfigurationError("Ranking direction must be asc or desc.")
         return
@@ -55,6 +64,9 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         _nonblank(config.get("group_type"), "group_type")
         return
     if report_type == "feature_audit":
+        if "feature_population_behavior_key" in config or "activity_behavior_key" in config:
+            for field in ("feature_population_behavior_key", "activity_behavior_key"):
+                _nonblank(config.get(field), field)
         _nonblank(config.get("audience_key"), "audience_key")
         _nonblank(config.get("group_type"), "group_type")
         feature_keys = config.get("feature_keys")
@@ -69,6 +81,11 @@ def validate_report_configuration(report_type: str, config: object) -> None:
             )
         return
     if report_type == "activation":
+        if "entry_behavior_key" in config or "window_days" in config:
+            _nonblank(config.get("entry_behavior_key"), "entry_behavior_key")
+            _positive_integer(config.get("window_days"), "window_days")
+            if config["window_days"] > 366:
+                raise ReportConfigurationError("Activation window_days must be at most 366.")
         _nonblank(config.get("audience_key"), "audience_key")
         _nonblank(config.get("group_type"), "group_type")
         milestones = config.get("milestones")
@@ -80,17 +97,29 @@ def validate_report_configuration(report_type: str, config: object) -> None:
                 raise ReportConfigurationError(f"milestones[{index}] must be an object.")
             for field in ("key", "label", "behavior_key"):
                 _nonblank(milestone.get(field), f"milestones[{index}].{field}")
+            _positive_integer(milestone.get("minimum_events", 1), "minimum_events")
             milestone_keys.append(milestone["key"])
         if len(set(milestone_keys)) != len(milestone_keys):
             raise ReportConfigurationError("Activation milestone keys must be unique.")
         return
+    if report_type == "power_usage":
+        _nonblank(config.get("behavior_key"), "behavior_key")
+        entity_kind = config.get("entity_kind", "distinct_id")
+        if entity_kind not in ("group", "distinct_id"):
+            raise ReportConfigurationError("Power usage entity_kind must be group or distinct_id.")
+        if entity_kind == "group":
+            _nonblank(config.get("group_type"), "group_type")
+        if config.get("window_days") not in (7, 30):
+            raise ReportConfigurationError("Power usage window_days must be 7 or 30.")
+        _positive_integer(config["window_days"], "window_days")
+        return
     if report_type == "retention":
         _nonblank(config.get("behavior_key"), "behavior_key")
+        if "return_behavior_key" in config:
+            _nonblank(config["return_behavior_key"], "return_behavior_key")
         entity_kind = config.get("entity_kind", "group")
         if entity_kind not in {"group", "distinct_id"}:
-            raise ReportConfigurationError(
-                "Retention entity_kind must be group or distinct_id."
-            )
+            raise ReportConfigurationError("Retention entity_kind must be group or distinct_id.")
         if entity_kind == "group":
             _nonblank(config.get("group_type"), "group_type")
         if config.get("cohort_mode", "active_period") not in {

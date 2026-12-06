@@ -15,6 +15,7 @@ Start with the smallest relevant set of documents:
 - `docs/data-model.md` — model responsibilities and deferred concepts.
 - `docs/event-contract.md` — accepted event envelope.
 - `docs/semantic-reporting.md` — semantic definitions and report execution.
+- `docs/metric-reference.md` — implemented metrics, formulas, and edge cases.
 - `docs/semantic-query-service.md` — bounded analytics query behavior.
 - `docs/research/june-platform-research.md` — evidence behind the SaaS reporting direction.
 - `docs/customer-onboarding-and-semantic-configuration.md` — how raw events become a configured
@@ -24,7 +25,8 @@ Do not infer current behavior from research notes alone. Verify it in models, mi
 routes, and tests.
 
 Use the repository skill `$working-on-april` when a fresh chat lacks context or the correct subsystem
-and reference documents are unclear.
+and reference documents are unclear. When researching, adding, or changing a metric, use
+[the adding-april-metrics skill](.agents/skills/adding-april-metrics/SKILL.md).
 
 ## Architecture invariants
 

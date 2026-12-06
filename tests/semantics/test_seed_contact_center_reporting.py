@@ -11,7 +11,7 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
 
     assert ReportDefinition.objects.filter(
         project=project, product_key="contact_center"
-    ).count() == 18
+    ).count() == 22
     dashboard = DashboardDefinition.objects.get(
         project=project,
         product_key="contact_center",
@@ -34,6 +34,8 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
     ]
     assert dashboard.layout["sections"][2]["reports"] == [
         "account_engagement",
+        "weekly_power_accounts",
+        "weekly_power_agents",
         "supervisor_feature_audit",
     ]
     assert dashboard.layout["group_display_property"] == "account_name"
@@ -48,6 +50,8 @@ def test_seed_contact_center_reporting_is_complete_and_idempotent(project):
         "active_agents",
         "call_volume_trend",
         "top_accounts",
+        "weekly_new_accounts",
+        "weekly_new_agents",
     ]
     assert "seat_report_key" not in dashboard.layout["account_health"]
     names = dict(

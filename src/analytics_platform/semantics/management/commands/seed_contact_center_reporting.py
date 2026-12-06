@@ -216,6 +216,29 @@ REPORTS = {
     ),
 }
 
+
+for entity, label, metric in (
+    ("account", "accounts", "distinct_group_count"),
+    ("agent", "agents", "distinct_id_count"),
+):
+    scope = {"group_type": "account"} if entity == "account" else {}
+    REPORTS[f"weekly_new_{label}"] = (
+        f"Weekly first-time calling {label}",
+        ReportType.TREND,
+        {"behavior_key": "call_started", "metric": metric, "cohort_mode": "first_seen", **scope},
+    )
+    REPORTS[f"weekly_power_{label}"] = (
+        f"Calling frequency by {entity}",
+        ReportType.POWER_USAGE,
+        {
+            "behavior_key": "call_started",
+            "entity_kind": "group" if scope else "distinct_id",
+            "window_days": 7,
+            **scope,
+        },
+    )
+
+
 DASHBOARD_LAYOUT = {
     "group_type": "account",
     "group_display_property": "account_name",
@@ -267,6 +290,8 @@ DASHBOARD_LAYOUT = {
                 "active_agents",
                 "call_volume_trend",
                 "top_accounts",
+                "weekly_new_accounts",
+                "weekly_new_agents",
             ],
         },
         {
@@ -283,6 +308,8 @@ DASHBOARD_LAYOUT = {
             "title": "Usage tiers and feature adoption",
             "reports": [
                 "account_engagement",
+                "weekly_power_accounts",
+                "weekly_power_agents",
                 "supervisor_feature_audit",
             ],
         },
@@ -349,6 +376,8 @@ class Command(BaseCommand):
 
 
 def _report_description(report_type, configuration):
+    if report_type == ReportType.POWER_USAGE:
+        return "Shows the distribution of distinct active days among active entities."
     if report_type == ReportType.ENGAGEMENT:
         return "Classifies eligible accounts by normalized distinct active days."
     if report_type == ReportType.ACTIVATION:

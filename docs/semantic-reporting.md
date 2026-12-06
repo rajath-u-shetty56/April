@@ -7,8 +7,11 @@ types.
 
 ## Report types
 
+See the [metric reference](metric-reference.md) for formulas, populations, time rules, and examples.
+
 - `kpi`: one aggregate value for a behavior.
 - `trend`: a behavior metric grouped by day, week, or month.
+- `power_usage`: distribution of distinct active days among active users or groups.
 - `ranking`: accounts or another group type ordered by behavior usage.
 - `feature_adoption`: eligible groups versus groups that used a feature.
 - `feature_audit`: multiple configured features compared in one adoption table.

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from django.db.models import Count, F, Max, Min
+from django.db.models import Count, F, Max, Min, OuterRef, Subquery
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 
@@ -64,6 +65,8 @@ def execute_report(
         data = _execute_kpi(project, product_key, config, period, group_scope)
     elif report.report_type == ReportType.TREND:
         data = _execute_trend(project, product_key, config, period, group_scope)
+    elif report.report_type == ReportType.POWER_USAGE:
+        data = _execute_power_usage(project, product_key, config, period, group_scope)
     elif report.report_type == ReportType.RANKING:
         data = _execute_ranking(project, product_key, config, period, limit, group_scope)
     elif report.report_type == ReportType.FEATURE_ADOPTION:
@@ -490,10 +493,29 @@ def _execute_trend(project, product_key, config, period, group_scope=None):
         "month": TruncMonth("timestamp", tzinfo=UTC),
     }[interval]
     metric = config.get("metric", "event_count")
+    if config.get("cohort_mode") == "first_seen":
+        entity_kind = "group" if metric == "distinct_group_count" else "distinct_id"
+        events = _behavior_events(project, behavior.condition, group_scope=group_scope)
+        counts = Counter(
+            _bucket_start(row["first_seen"], interval)
+            for row in _first_activity(events, entity_kind, config.get("group_type"), period)
+        )
+        return {
+            "metric": metric,
+            "interval": interval,
+            "cohort_mode": "first_seen",
+            "rows": [
+                {"period_start": _iso(start), "value": counts[start]}
+                for start in _time_buckets(period, interval)
+            ],
+        }
     aggregation = _metric_expression(metric, config.get("group_type"))
-    rows = query.annotate(_report_bucket=bucket).values("_report_bucket").annotate(
-        value=aggregation
-    ).order_by("_report_bucket")
+    rows = (
+        query.annotate(_report_bucket=bucket)
+        .values("_report_bucket")
+        .annotate(value=aggregation)
+        .order_by("_report_bucket")
+    )
     return {
         "metric": metric,
         "interval": interval,
@@ -542,56 +564,31 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
     cohort_mode = config.get("cohort_mode", "active_period")
     group_type = config.get("group_type")
     interval = config.get("interval", "week")
-    bucket_expression = {
-        "week": TruncWeek("timestamp", tzinfo=UTC),
-        "month": TruncMonth("timestamp", tzinfo=UTC),
-    }[interval]
-    entity_expression = (
-        KeyTextTransform(group_type, "groups")
-        if entity_kind == "group"
-        else F("distinct_id")
+    return_key = config.get("return_behavior_key")
+    return_behavior = resolve_behavior(project, product_key, return_key) if return_key else behavior
+    activity_by_bucket = _activity_buckets(
+        _behavior_events(project, return_behavior.condition, period, group_scope=group_scope),
+        entity_kind,
+        group_type,
+        period,
+        interval,
     )
-    activity_query = _behavior_events(
-        project, behavior.condition, period, group_scope=group_scope
-    ).annotate(
-        _report_entity_key=entity_expression,
-        _report_bucket=bucket_expression,
-    )
-    if entity_kind == "group":
-        activity_query = activity_query.filter(_report_entity_key__isnull=False)
-    else:
-        activity_query = activity_query.exclude(_report_entity_key="")
-    rows = (
-        activity_query.values("_report_bucket", "_report_entity_key")
-        .distinct()
-        .order_by("_report_bucket", "_report_entity_key")
-    )
-    activity_by_bucket = {bucket: set() for bucket in _time_buckets(period, interval)}
-    for row in rows:
-        activity_by_bucket.setdefault(row["_report_bucket"], set()).add(
-            row["_report_entity_key"]
-        )
     buckets = sorted(activity_by_bucket)
     if cohort_mode == "first_seen":
-        first_seen_query = _behavior_events(
-            project, behavior.condition, group_scope=group_scope
-        ).annotate(
-            _report_entity_key=entity_expression,
-        )
-        if entity_kind == "group":
-            first_seen_query = first_seen_query.filter(_report_entity_key__isnull=False)
-        else:
-            first_seen_query = first_seen_query.exclude(_report_entity_key="")
-        first_seen_rows = (
-            first_seen_query.values("_report_entity_key")
-            .annotate(first_seen=Min("timestamp"))
-            .filter(first_seen__gte=period.start, first_seen__lt=period.end)
-        )
+        entry_events = _behavior_events(project, behavior.condition, group_scope=group_scope)
         cohorts_by_bucket = {bucket: set() for bucket in buckets}
-        for row in first_seen_rows:
-            cohorts_by_bucket.setdefault(
-                _bucket_start(row["first_seen"], interval), set()
-            ).add(row["_report_entity_key"])
+        for row in _first_activity(entry_events, entity_kind, group_type, period):
+            cohorts_by_bucket[_bucket_start(row["first_seen"], interval)].add(
+                row["_report_entity_key"]
+            )
+    elif return_behavior != behavior:
+        cohorts_by_bucket = _activity_buckets(
+            _behavior_events(project, behavior.condition, period, group_scope=group_scope),
+            entity_kind,
+            group_type,
+            period,
+            interval,
+        )
     else:
         cohorts_by_bucket = activity_by_bucket
     cohorts = []
@@ -601,7 +598,10 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
             continue
         periods = []
         for offset, activity_start in enumerate(buckets[index:]):
-            retained = len(cohort & activity_by_bucket[activity_start])
+            # Offset zero is the acquisition baseline.
+            retained = (
+                len(cohort) if offset == 0 else len(cohort & activity_by_bucket[activity_start])
+            )
             periods.append(
                 {
                     "offset": offset,
@@ -618,8 +618,26 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
                 "periods": periods,
             }
         )
+    aggregate_counts = {}
+    for cohort in cohorts:
+        for row in cohort["periods"]:
+            retained, size = aggregate_counts.get(row["offset"], (0, 0))
+            aggregate_counts[row["offset"]] = (
+                retained + row["retained_entities"],
+                size + cohort["cohort_size"],
+            )
     return {
         "behavior_key": behavior.key,
+        "return_behavior_key": return_behavior.key,
+        "aggregate": [
+            {
+                "offset": offset,
+                "cohort_size": size,
+                "retained_entities": retained,
+                "retention_rate": round(retained * 100 / size, 2),
+            }
+            for offset, (retained, size) in sorted(aggregate_counts.items())
+        ],
         "entity_kind": entity_kind,
         "cohort_mode": cohort_mode,
         "group_type": group_type,
@@ -634,6 +652,81 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
             limit=limit,
             total_count=len(cohorts),
         ).to_dict(),
+    }
+
+
+def _entity_activity(events, entity_kind, group_type):
+    if entity_kind == "group":
+        return events.annotate(_report_entity_key=KeyTextTransform(group_type, "groups")).filter(
+            _report_entity_key__isnull=False
+        )
+    return events.annotate(_report_entity_key=F("distinct_id")).exclude(_report_entity_key="")
+
+
+def _first_activity(events, entity_kind, group_type, period):
+    return (
+        _entity_activity(events, entity_kind, group_type)
+        .filter(timestamp__lt=period.end)
+        .values("_report_entity_key")
+        .annotate(first_seen=Min("timestamp"))
+        .filter(first_seen__gte=period.start)
+    )
+
+
+def _activity_buckets(events, entity_kind, group_type, period, interval):
+    bucket = {"week": TruncWeek, "month": TruncMonth}[interval]
+    rows = (
+        _entity_activity(events, entity_kind, group_type)
+        .annotate(_report_bucket=bucket("timestamp", tzinfo=UTC))
+        .values_list("_report_bucket", "_report_entity_key")
+        .distinct()
+    )
+    result = {start: set() for start in _time_buckets(period, interval)}
+    for start, entity in rows:
+        result[start].add(entity)
+    return result
+
+
+def _execute_power_usage(project, product_key, config, period, group_scope):
+    behavior = resolve_behavior(project, product_key, config["behavior_key"])
+    entity_kind = config.get("entity_kind", "distinct_id")
+    group_type = config.get("group_type")
+    window_days = config["window_days"]
+    end = _bucket_start(period.end, "day")
+    start = end - timedelta(days=window_days)
+    if start < period.start:
+        return {
+            "entity_kind": entity_kind,
+            "group_type": group_type,
+            "window": None,
+            "window_days": window_days,
+            "active_entities": None,
+            "rows": [],
+        }
+    window = TimeRange.create(start, end)
+    events = _behavior_events(project, behavior.condition, window, group_scope=group_scope)
+    days_per_entity = (
+        _entity_activity(events, entity_kind, group_type)
+        .values("_report_entity_key")
+        .annotate(active_days=Count(TruncDay("timestamp", tzinfo=UTC), distinct=True))
+        .values_list("active_days", flat=True)
+    )
+    distribution = Counter(days_per_entity)
+    total = sum(distribution.values())
+    return {
+        "entity_kind": entity_kind,
+        "group_type": group_type,
+        "window": window.as_dict(),
+        "window_days": window_days,
+        "active_entities": total,
+        "rows": [
+            {
+                "active_days": day,
+                "entity_count": distribution[day],
+                "percentage": round(100 * distribution[day] / total, 2) if total else None,
+            }
+            for day in range(1, window_days + 1)
+        ],
     }
 
 
@@ -889,14 +982,42 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
         group_type,
         allowed_keys=group_scope[1] if group_scope else None,
     )
+    entry_key = config.get("entry_behavior_key")
+    entry_time = None
+    if entry_key:
+        entry_behavior = resolve_behavior(project, product_key, entry_key)
+        entries = _entity_activity(
+            _behavior_events(project, entry_behavior.condition), "group", group_type
+        ).filter(_report_entity_key__in=eligible_keys)
+        eligible_keys = {
+            row["_report_entity_key"]
+            for row in entries.values("_report_entity_key")
+            .annotate(first_seen=Min("timestamp"))
+            .filter(first_seen__gte=period.start, first_seen__lt=period.end)
+        }
+        entry_time = Subquery(
+            entries.filter(_report_entity_key=OuterRef("_report_entity_key"))
+            .order_by("timestamp")
+            .values("timestamp")[:1]
+        )
     completion_by_group = {key: [] for key in eligible_keys}
     milestones = []
     for milestone in config["milestones"]:
         behavior = resolve_behavior(project, product_key, milestone["behavior_key"])
-        counts = _group_event_counts(
-            project, behavior.condition, period, group_type, eligible_keys
+        events = _entity_activity(
+            _behavior_events(project, behavior.condition, period), "group", group_type
+        ).filter(_report_entity_key__in=eligible_keys)
+        if entry_time is not None:
+            events = events.alias(_entry_time=entry_time).filter(
+                timestamp__gte=F("_entry_time"),
+                timestamp__lt=F("_entry_time") + timedelta(days=config["window_days"]),
+            )
+        completed_keys = set(
+            events.values("_report_entity_key")
+            .annotate(event_count=Count("id"))
+            .filter(event_count__gte=milestone.get("minimum_events", 1))
+            .values_list("_report_entity_key", flat=True)
         )
-        completed_keys = set(counts)
         for key in completed_keys:
             completion_by_group[key].append(milestone["key"])
         milestones.append(
@@ -927,7 +1048,14 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
     return {
         "audience_key": audience.key,
         "group_type": group_type,
-        "basis": "unordered_milestones_in_period",
+        "basis": "unordered_milestones_after_entry"
+        if entry_key
+        else "unordered_milestones_in_period",
+        **(
+            {"entry_behavior_key": entry_key, "window_days": config["window_days"]}
+            if entry_key
+            else {}
+        ),
         "eligible_group_count": len(eligible_keys),
         "activated_group_count": activated_count,
         "activation_rate": (
@@ -938,11 +1066,33 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
     }
 
 
-def _execute_feature_audit(
-    project, product_key, config, period, limit, *, group_scope=None
-):
+def _execute_feature_audit(project, product_key, config, period, limit, *, group_scope=None):
     features = []
     eligible_count = 0
+    population_key = config.get("feature_population_behavior_key")
+    if population_key:
+        group_type = config["group_type"]
+        eligible_keys, _ = _eligible_group_keys(
+            project,
+            product_key,
+            config["audience_key"],
+            group_type,
+            allowed_keys=group_scope[1] if group_scope else None,
+        )
+
+        def active_days(behavior_key):
+            behavior = resolve_behavior(project, product_key, behavior_key)
+            events = _behavior_events(project, behavior.condition, period)
+            return set(
+                _entity_activity(events, "group", group_type)
+                .filter(_report_entity_key__in=eligible_keys)
+                .annotate(_day=TruncDay("timestamp", tzinfo=UTC))
+                .values_list("_report_entity_key", "_day")
+                .distinct()
+            )
+
+        feature_population = {key for key, _ in active_days(population_key)}
+        product_days = active_days(config["activity_behavior_key"])
     for feature_key in config["feature_keys"]:
         result = analyze_feature_adoption(
             project,
@@ -966,6 +1116,29 @@ def _execute_feature_audit(
                 "event_count": result["event_depth"]["total_matching_events"],
             }
         )
+        if population_key:
+            feature_days = active_days(result["feature"]["behavior_key"])
+            feature_groups = {key for key, _ in feature_days}
+            popularity_count = len(feature_groups & feature_population)
+            frequency_count = len(feature_days & product_days)
+            features[-1].update(
+                {
+                    "popularity_numerator": popularity_count,
+                    "popularity_denominator": len(feature_population),
+                    "popularity_rate": (
+                        round(100 * popularity_count / len(feature_population), 2)
+                        if feature_population
+                        else None
+                    ),
+                    "frequency_numerator": frequency_count,
+                    "frequency_denominator": len(product_days),
+                    "frequency_rate": (
+                        round(100 * frequency_count / len(product_days), 2)
+                        if product_days
+                        else None
+                    ),
+                }
+            )
     return {
         "audience_key": config["audience_key"],
         "group_type": config["group_type"],
@@ -1222,19 +1395,13 @@ def _time_range_from_dict(value):
 
 
 def _time_buckets(period, interval):
-    if interval == "week":
-        current = (period.start - timedelta(days=period.start.weekday())).replace(
-            hour=0,
-            minute=0,
-            second=0,
-            microsecond=0,
-        )
-    else:
-        current = period.start.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    current = _bucket_start(period.start, interval)
     buckets = []
     while current < period.end:
         buckets.append(current)
-        if interval == "week":
+        if interval == "day":
+            current += timedelta(days=1)
+        elif interval == "week":
             current += timedelta(days=7)
         elif current.month == 12:
             current = current.replace(year=current.year + 1, month=1)
@@ -1244,6 +1411,9 @@ def _time_buckets(period, interval):
 
 
 def _bucket_start(value, interval):
+    value = value.astimezone(UTC)
+    if interval == "day":
+        return value.replace(hour=0, minute=0, second=0, microsecond=0)
     if interval == "week":
         return (value - timedelta(days=value.weekday())).replace(
             hour=0,
@@ -1368,6 +1538,7 @@ def _report_presentation(report_type):
         ReportType.ACTIVATION: "checklist",
         ReportType.RETENTION: "cohort_heatmap",
         ReportType.ENGAGEMENT: "segments",
+        ReportType.POWER_USAGE: "horizontal_bar",
         ReportType.PERIOD_COMPARISON: "comparison_table",
         ReportType.SLIPPING_AWAY: "attention_list",
         ReportType.SEAT_UTILIZATION: "comparison_table",

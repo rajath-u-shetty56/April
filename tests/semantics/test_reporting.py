@@ -10,6 +10,7 @@ from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics import reporting
 from analytics_platform.semantics.models import (
+    BehaviorDefinition,
     DashboardDefinition,
     ReportDefinition,
     ReportType,
@@ -709,3 +710,167 @@ def test_period_comparison_identifies_decline_inactivity_and_dormancy(project):
     assert data["summary"]["previously_active"] == 2
     assert data["summary"]["currently_active"] == 1
     assert data["summary"]["active_change"] == -1
+
+
+@pytest.mark.parametrize("entity_kind, expected", [("distinct_id", [1, 1]), ("group", [1, 0])])
+def test_first_activity_trend_uses_prior_history(project, entity_kind, expected):
+    _seed(project)
+    _event(project, "call_initiated", "agent:3", "bravo", datetime(2025, 12, 1, tzinfo=UTC))
+    _report(
+        project,
+        "new_entities",
+        ReportType.TREND,
+        {
+            "behavior_key": "call_started",
+            "metric": "distinct_group_count" if entity_kind == "group" else "distinct_id_count",
+            "group_type": "account",
+            "cohort_mode": "first_seen",
+        },
+    )
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="new_entities",
+        period=_period(),
+    )["data"]
+    assert [row["value"] for row in data["rows"] if row["value"]] == [
+        count for count in expected if count
+    ]
+
+
+def test_retention_can_use_a_separate_return_behavior_and_weights_cohorts(project):
+    _seed(project)
+    _event(project, "listen_started", "agent:1", "acme", datetime(2026, 1, 12, tzinfo=UTC))
+    _report(
+        project,
+        "retention",
+        ReportType.RETENTION,
+        {
+            "behavior_key": "call_started",
+            "return_behavior_key": "supervisor_listen",
+            "entity_kind": "distinct_id",
+            "cohort_mode": "first_seen",
+        },
+    )
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="retention",
+        period=_period(),
+    )["data"]
+    assert data["cohorts"]["items"][0]["periods"][1]["retained_entities"] == 1
+    assert data["aggregate"][1] == {
+        "offset": 1,
+        "cohort_size": 3,
+        "retained_entities": 1,
+        "retention_rate": 33.33,
+    }
+
+
+def test_power_curve_uses_distinct_days_and_excludes_inactive_entities(project):
+    _seed(project)
+    for day in (5, 5, 6, 7):
+        _event(project, "call_initiated", "agent:1", "acme", datetime(2026, 1, day, tzinfo=UTC))
+    _event(project, "call_initiated", "agent:2", "acme", datetime(2026, 1, 5, tzinfo=UTC))
+    _report(
+        project,
+        "power_usage",
+        "power_usage",
+        {
+            "behavior_key": "call_started",
+            "entity_kind": "distinct_id",
+            "window_days": 7,
+        },
+    )
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="power_usage",
+        period=TimeRange.create(
+            datetime(2026, 1, 5, tzinfo=UTC), datetime(2026, 1, 12, tzinfo=UTC)
+        ),
+    )["data"]
+    assert data["active_entities"] == 2
+    assert data["rows"][0] == {"active_days": 1, "entity_count": 1, "percentage": 50}
+    assert data["rows"][2] == {"active_days": 3, "entity_count": 1, "percentage": 50}
+
+
+def test_activation_anchors_each_account_and_requires_repeat_usage(project):
+    _seed(project)
+    for day in (4, 6, 7):
+        _event(project, "listen_started", "agent:1", "acme", datetime(2026, 1, day, tzinfo=UTC))
+    _report(
+        project,
+        "activation_window",
+        ReportType.ACTIVATION,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "entry_behavior_key": "call_started",
+            "window_days": 7,
+            "milestones": [
+                {
+                    "key": "listen",
+                    "label": "Listen",
+                    "behavior_key": "supervisor_listen",
+                    "minimum_events": 3,
+                },
+                {"key": "call", "label": "Call", "behavior_key": "call_started"},
+            ],
+        },
+    )
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="activation_window",
+        period=_period(),
+    )["data"]
+    # Acme's Jan 4 event preceded entry, and Jan 12 is the exclusive window end.
+    assert data["basis"] == "unordered_milestones_after_entry"
+    assert data["eligible_group_count"] == 2
+    assert data["milestones"][0]["completed_group_count"] == 0
+
+
+def test_feature_audit_distinguishes_adoption_popularity_and_frequency(project):
+    _seed(project)
+    BehaviorDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="contact_center_activity",
+        name="Contact Center activity",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition={
+            "any": [
+                {"path": "event", "operator": "equals", "value": event}
+                for event in ("call_initiated", "listen_started")
+            ]
+        },
+    )
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="charlie",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    _report(
+        project,
+        "feature_matrix",
+        ReportType.FEATURE_AUDIT,
+        {
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "feature_keys": ["supervisor_listen"],
+            "feature_population_behavior_key": "call_started",
+            "activity_behavior_key": "contact_center_activity",
+        },
+    )
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="feature_matrix",
+        period=_period(),
+    )["data"]
+    feature = data["features"][0]
+    assert feature["adoption_rate"] == 33.33
+    assert feature["popularity_rate"] == 50
+    assert feature["frequency_rate"] == 33.33

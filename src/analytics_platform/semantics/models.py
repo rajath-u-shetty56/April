@@ -34,6 +34,7 @@ class ReportType(models.TextChoices):
     FEATURE_ADOPTION = "feature_adoption", "Feature adoption"
     FUNNEL = "funnel", "Funnel"
     RETENTION = "retention", "Retention"
+    POWER_USAGE = "power_usage", "Power usage"
     ENGAGEMENT = "engagement", "Engagement"
     PERIOD_COMPARISON = "period_comparison", "Period comparison"
     SLIPPING_AWAY = "slipping_away", "Slipping away"
