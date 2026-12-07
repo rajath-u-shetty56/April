@@ -168,6 +168,13 @@ def create_server(project_id: UUID) -> MCPServer:
     server = MCPServer(
         name="april-analytics",
         description="Read-only structured analytics for one server-configured project.",
+        instructions=(
+            "Start with discover_semantic_reporting for published dashboards and reports. "
+            "Use run_semantic_dashboard with the same dates and filters as the UI for an overview "
+            "or a filtered dashboard follow-up. Use run_semantic_report for a standalone report. "
+            "Use catalog discovery and generic event or group tools when published reports do "
+            "not answer the question. Explain results using the returned evidence."
+        ),
     )
 
     @server.tool(annotations=READ_ONLY, structured_output=True)

@@ -6,6 +6,7 @@ import json
 import os
 from collections import Counter, defaultdict
 from datetime import UTC, datetime, timedelta
+from io import StringIO
 from statistics import median
 from time import perf_counter
 from uuid import NAMESPACE_URL, uuid5
@@ -13,6 +14,7 @@ from zipfile import ZipFile
 
 import pytest
 from asgiref.sync import async_to_sync
+from django.core.management import call_command
 from django.urls import reverse
 from mcp.client import Client
 from rest_framework.test import APIClient
@@ -371,11 +373,11 @@ def dashboard_client(project, django_user_model):
     http.force_authenticate(
         django_user_model.objects.create_user(username="oulad-review", is_staff=True)
     )
-    endpoint = reverse(
-        "dashboard-results", kwargs={"project_id": project.pk, "dashboard_key": "validation"}
-    )
 
-    def get(params):
+    def get(params, *, dashboard_key="validation"):
+        endpoint = reverse(
+            "dashboard-results", kwargs={"project_id": project.pk, "dashboard_key": dashboard_key}
+        )
         response = http.get(endpoint, params)
         assert response.status_code == 200, response.data
         return response
@@ -391,16 +393,16 @@ def dashboard_params(start=START_DAY, end=END_DAY):
     }
 
 
-async def mcp_dashboard(client, params):
+async def mcp_dashboard(client, params, *, dashboard_key="validation"):
     result = await client.call_tool(
-        "run_semantic_dashboard", {**params, "dashboard_key": "validation"}
+        "run_semantic_dashboard", {**params, "dashboard_key": dashboard_key}
     )
     assert not result.is_error, result.content
     return result.structured_content
 
 
 @requires_oulad
-def test_oulad_csv_agrees_with_dashboard_and_mcp(project, dashboard_client):
+def test_oulad_csv_agrees_with_dashboard_and_mcp(project, dashboard_client, tmp_path):
     registrations, activity = load_slice()
     ingest_started = perf_counter()
     credential, _ = create_credential(project, name="OULAD fixture")
@@ -434,10 +436,80 @@ def test_oulad_csv_agrees_with_dashboard_and_mcp(project, dashboard_client):
         f"MCP {mcp_seconds:.3f}s, HTTP response {len(response.content)} bytes."
     )
 
+    config = tmp_path / "learning-pm.json"
+    config.write_text(
+        json.dumps(
+            {
+                "product_key": PRODUCT,
+                "dashboard_key": "learning_pm",
+                "name": "Learning activity overview",
+                "activity_behavior_key": "learning",
+                "activity_interval": "day",
+                "entry_behavior_key": "registration",
+                "group_type": "enrollment",
+                "audience_key": "enrolled",
+                "feature_keys": ["forum"],
+                "inactivity_days": 14,
+                "filter_properties": ["course"],
+                "activation": {
+                    "window_days": 14,
+                    "milestones": [
+                        {
+                            "key": "learning",
+                            "label": "Learning",
+                            "behavior_key": "learning",
+                            "minimum_events": 2,
+                        },
+                        {"key": "forum", "label": "Forum", "behavior_key": "forum"},
+                    ],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    call_command(
+        "configure_pm_dashboard",
+        project_id=str(project.pk),
+        config=str(config),
+        apply=True,
+        stdout=StringIO(),
+    )
+    template_http = dashboard_client(params, dashboard_key="learning_pm").json()
+
+    async def template_mcp():
+        async with Client(create_server(project.pk)) as client:
+            discovery = await client.call_tool(
+                "discover_semantic_reporting", {"product_key": PRODUCT}
+            )
+            assert not discovery.is_error, discovery.content
+            assert any(
+                dashboard["key"] == "learning_pm"
+                for dashboard in discovery.structured_content["dashboards"]["items"]
+            )
+            return await mcp_dashboard(client, params, dashboard_key="learning_pm")
+
+    assert async_to_sync(template_mcp)() == template_http
+    template_reports = report_data(template_http)
+    for legacy_key, template_key in (
+        ("active", "active_users"),
+        ("new", "new_users"),
+        ("power_7", "power_users"),
+        ("retention", "retention_users"),
+        ("activation", "activation"),
+    ):
+        assert template_reports[f"learning_pm_{template_key}"] == reports[legacy_key]
+    feature = template_reports["learning_pm_feature_audit"]["features"][0]
+    print(
+        f"Reusable PM template: {len(template_reports)} discovered reports; "
+        f"forum adoption {feature['adopting_group_count']}/{feature['eligible_group_count']}."
+    )
+
 
 def report_data(response):
     return {
-        report["report"]["key"]: report["data"] for report in response["sections"][0]["reports"]
+        report["report"]["key"]: report["data"]
+        for section in response["sections"]
+        for report in section["reports"]
     }
 
 

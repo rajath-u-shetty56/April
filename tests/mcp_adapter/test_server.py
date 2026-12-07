@@ -49,6 +49,8 @@ def _seed_hidden_property(project):
 async def test_tool_discovery_exposes_only_generic_read_only_tools():
     async with Client(create_server(uuid4())) as client:
         result = await client.list_tools()
+        assert client.instructions is not None
+        assert client.instructions.startswith("Start with discover_semantic_reporting")
 
     expected = {
         "discover_analytics_catalog",

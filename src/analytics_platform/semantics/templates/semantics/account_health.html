@@ -14,7 +14,7 @@
     .subtitle { color:#c4c7df; margin:0; }
     main { max-width:1100px; margin:auto; padding:26px 28px 60px; }
     .grid { display:grid; grid-template-columns:repeat(12,1fr); gap:16px; }
-    .card { grid-column:span 6; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:20px; box-shadow:0 12px 32px rgba(24,32,51,.07); }
+    .card { min-width:0; overflow-wrap:anywhere; grid-column:span 6; background:var(--surface); border:1px solid var(--line); border-radius:14px; padding:20px; box-shadow:0 12px 32px rgba(24,32,51,.07); }
     .wide { grid-column:span 12; }
     .kpi { grid-column:span 3; }
     h2 { margin:0 0 14px; font-size:16px; }
@@ -29,12 +29,18 @@
     .fact strong { display:block; font-size:18px; }
     .activity-heading { margin:20px 0 2px; font-size:14px; }
     .activity-chart { display:flex; align-items:end; gap:8px; height:190px; padding-top:28px; border-bottom:1px solid var(--line); }
-    .activity-column { position:relative; display:flex; flex:1; align-items:end; justify-content:center; height:100%; min-width:24px; }
-    .activity-column > span { display:block; width:min(34px,80%); min-height:2px; border-radius:5px 5px 0 0; background:var(--accent); }
+    .activity-column { position:relative; display:flex; flex:1; align-items:end; justify-content:center; height:100%; min-width:48px; }
+    .activity-column > span { display:block; width:min(34px,80%); border-radius:5px 5px 0 0; background:var(--accent); }
     .activity-column > strong { position:absolute; top:-24px; font-size:11px; }
     .activity-labels { display:flex; gap:8px; margin-top:7px; }
-    .activity-labels span { flex:1; min-width:24px; overflow:hidden; color:var(--muted); font-size:10px; text-align:center; white-space:nowrap; }
-    table { width:100%; border-collapse:collapse; }
+    .activity-labels span { flex:1; min-width:48px; overflow:hidden; color:var(--muted); font-size:10px; text-align:center; white-space:nowrap; }
+    :focus-visible { outline:3px solid #4536c5; outline-offset:3px; }
+    header a { text-decoration:underline; }
+    header a:focus-visible { outline-color:white; }
+    .table-scroll { overflow-x:auto; }
+    .activity-scroll { overflow-x:auto; padding-bottom:8px; }
+    .activity-item { flex-wrap:wrap; }
+    table { min-width:340px; width:100%; border-collapse:collapse; }
     th,td { padding:10px; text-align:left; border-bottom:1px solid var(--line); }
     th { color:var(--muted); font-size:11px; }
     .yes { color:var(--good); } .no { color:var(--muted); }
@@ -50,13 +56,13 @@
     <a href="{{ dashboard_url }}">← Back to dashboard</a>
     <div class="muted">Account health</div>
     <h1>{{ health.account.properties.account_name|default:health.account.group_key }}</h1>
-    <p class="subtitle">{{ product_name }} account health · <time data-timestamp="{{ health.period.start }}" data-format="date">{{ health.period.start }}</time> to <time data-timestamp="{{ health.period.end }}" data-format="date">{{ health.period.end }}</time></p>
+    <p class="subtitle">{{ product_name }} account health · <time data-timestamp="{{ health.period.start }}" data-format="date">{{ health.period.start }}</time> to <time data-timestamp="{{ health.period.end }}" data-format="date">{{ health.period.end }}</time> UTC (exclusive)</p>
   </header>
   <main>
     <div class="grid">
       <section class="card kpi"><h2>Usage health</h2><span class="status {{ health.health.status }}">{{ health.health.label }}</span></section>
       <section class="card kpi"><h2>Later-window usage</h2><div class="metric">{{ health.usage.current_event_count }}</div><div class="muted">core actions in the later comparison window</div></section>
-      <section class="card kpi"><h2>Agents with call activity</h2><div class="metric">{{ health.usage.active_users }}</div><div class="muted">distinct identities in the selected period</div></section>
+      <section class="card kpi"><h2>Users with core activity</h2><div class="metric">{{ health.usage.active_users }}</div><div class="muted">distinct users who performed {{ health.usage.behavior_name }} in the selected period</div></section>
       <section class="card kpi"><h2>Last core activity</h2><div class="metric" style="font-size:17px">{% if health.usage.last_seen_at %}<time data-timestamp="{{ health.usage.last_seen_at }}" data-format="datetime">{{ health.usage.last_seen_at }}</time>{% else %}No activity{% endif %}</div><div class="muted">most recent core action in the selected period</div></section>
 
       <section class="card">
@@ -70,10 +76,16 @@
         <h3 class="activity-heading">Weekly core activity</h3>
         <p class="muted">{{ health.usage.behavior_name }} occurrences per week</p>
         {% if health.usage.weekly_trend %}
-          <div class="activity-chart" data-activity-chart>
+          <div class="activity-scroll" role="region" tabindex="0" aria-label="Weekly core activity chart">
+          <div class="activity-chart" data-activity-chart aria-hidden="true">
             {% for point in health.usage.weekly_trend %}<div class="activity-column" data-value="{{ point.event_count }}" title="{{ point.event_count }} occurrences"><strong>{{ point.event_count }}</strong><span></span></div>{% endfor %}
           </div>
           <div class="activity-labels">{% for point in health.usage.weekly_trend %}<span><time data-timestamp="{{ point.period_start }}" data-format="short-date">{{ point.period_start }}</time></span>{% endfor %}</div>
+          </div>
+          <details><summary>View exact weekly values</summary><div class="table-scroll"><table>
+            <thead><tr><th scope="col">Week starts (UTC)</th><th scope="col">Occurrences</th></tr></thead><tbody>
+            {% for point in health.usage.weekly_trend %}<tr><th scope="row"><time data-timestamp="{{ point.period_start }}" data-format="date">{{ point.period_start }}</time></th><td>{{ point.event_count }}</td></tr>{% endfor %}
+            </tbody></table></div></details>
         {% else %}<p class="muted">No activity in this period.</p>{% endif %}
       </section>
 
@@ -92,22 +104,23 @@
 
       <section class="card wide">
         <h2>Recent account activity</h2>
+        <p class="muted">Latest product events across all available dates.</p>
         {% if health.recent_activity %}<div class="activity-feed">{% for item in health.recent_activity %}<div class="activity-item"><strong class="humanize">{{ item.event }}</strong><time class="muted" data-timestamp="{{ item.timestamp }}" data-format="datetime">{{ item.timestamp }}</time></div>{% endfor %}</div>
-        {% else %}<p class="muted">No product activity was observed in the selected period.</p>{% endif %}
+        {% else %}<p class="muted">No product events have been recorded for this account.</p>{% endif %}
       </section>
 
       <section class="card wide">
         <h2>Activation milestones</h2>
-        <table><thead><tr><th>Milestone</th><th>Completed</th></tr></thead><tbody>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Activation milestones"><table><thead><tr><th scope="col">Milestone</th><th scope="col">Completed</th></tr></thead><tbody>
           {% for milestone in health.activation.milestones %}<tr><td><strong>{{ milestone.label }}</strong></td><td class="{% if milestone.completed_group_count %}yes{% else %}no{% endif %}">{% if milestone.completed_group_count %}Yes{% else %}No{% endif %}</td></tr>{% endfor %}
-        </tbody></table>
+        </tbody></table></div>
       </section>
 
       <section class="card wide">
         <h2>Feature and capability usage</h2>
-        <table><thead><tr><th>Feature or capability</th><th>Observed</th><th>Occurrences</th><th>Associated agents</th><th>Last observed</th></tr></thead>
+        <div class="table-scroll" tabindex="0" role="region" aria-label="Feature and capability usage"><table><thead><tr><th scope="col">Feature or capability</th><th scope="col">Observed</th><th scope="col">Occurrences</th><th scope="col">Associated users</th><th scope="col">Last observed</th></tr></thead>
           <tbody>{% for feature in health.features %}<tr><td><strong>{{ feature.name }}</strong></td><td class="{% if feature.adopted %}yes{% else %}no{% endif %}">{% if feature.adopted %}Yes{% else %}No{% endif %}</td><td>{{ feature.event_count }}</td><td>{{ feature.active_users }}</td><td>{% if feature.last_seen_at %}<time data-timestamp="{{ feature.last_seen_at }}" data-format="datetime">{{ feature.last_seen_at }}</time>{% else %}—{% endif %}</td></tr>{% endfor %}</tbody>
-        </table>
+        </table></div>
       </section>
       <p class="muted wide">{{ health.interpretation }}</p>
     </div>
@@ -138,7 +151,7 @@
       const maximum = Math.max(0, ...columns.map((column) => Number(column.dataset.value)));
       columns.forEach((column) => {
         const value = Number(column.dataset.value);
-        column.querySelector("span").style.height = maximum ? `${Math.max(2, value * 100 / maximum)}%` : "2px";
+        column.querySelector("span").style.height = maximum && value ? `${value * 100 / maximum}%` : "0";
       });
     });
   </script>

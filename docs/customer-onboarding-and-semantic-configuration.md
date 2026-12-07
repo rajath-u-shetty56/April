@@ -454,3 +454,55 @@ June's exact onboarding flow and private database models are not public. April s
 
 See [June platform research](research/june-platform-research.md) for the collected evidence, inferences, and recommendations.
 
+
+## Preview and publish the PM template
+
+`configure_pm_dashboard` composes existing report types and uses published,
+project-scoped behavior, audience, and feature keys as inputs. It prints the
+proposed dashboard, report configurations, and any omitted sections or reports.
+The preview does not write definitions or query metric values. Review the preview
+and use `--apply` to publish the package atomically. Reapplying an identical package
+is safe. A conflicting existing dashboard or report key causes the entire apply
+to fail. Choose a new dashboard key for a separately configured dashboard.
+
+Example configuration for a project with the Contact Center semantic definitions
+already seeded:
+
+```json
+{
+  "product_key": "contact_center",
+  "dashboard_key": "shared_pm",
+  "name": "Contact Center product health",
+  "activity_behavior_key": "call_started",
+  "group_type": "account",
+  "audience_key": "active_contact_center_accounts",
+  "feature_keys": ["callback", "call_transfer"],
+  "inactivity_days": 7,
+  "filter_properties": ["contact_center_plan"]
+}
+```
+
+```sh
+uv run python manage.py configure_pm_dashboard --project-id PROJECT_UUID --config pm.json
+uv run python manage.py configure_pm_dashboard --project-id PROJECT_UUID --config pm.json --apply
+```
+
+The package includes active and first-active trends, power usage, and weekly
+retention for users and groups. Trends default to a weekly interval, and power
+usage defaults to seven complete days. Without an entry behavior, retention
+starts with the first qualifying core activity. An explicit entry behavior can
+also anchor activation when you supply an activation window, at least two
+milestones, and a group audience. Group feature adoption and inactivity each
+need an audience plus their corresponding feature keys or inactivity window. The audience
+supplies the eligible group population for activation, adoption, and inactivity. Activity,
+power, and retention use their configured behaviors and any selected dashboard filters.
+The template generates behavioral reports. Subscription metrics require their
+own authoritative inputs and calculation.
+
+Open the staff dashboard at
+`/demo/projects/PROJECT_UUID/products/contact_center/dashboards/shared_pm/`.
+Supply a `start` and `end` covering the project’s data. The same dashboard is
+discoverable via `discover_semantic_reporting` and runs through
+`run_semantic_dashboard` with matching dates and profile filters. Use
+`run_semantic_report` for a standalone published report and generic event or
+group tools when the published package cannot answer a question.

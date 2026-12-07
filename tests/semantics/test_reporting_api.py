@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -147,6 +148,7 @@ def test_staff_can_open_dashboard_demo_page(api_client, staff_user, project):
     assert response.status_code == 200
     assert response.context["dashboard_name"] == "Contact Center overview"
     assert response.context["product_key"] == "contact_center"
+    assert response.context["dashboard_bootstrap"]["accountUrlTemplate"] is None
     assert (
         response.context["api_url"]
         == f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/"
@@ -207,17 +209,22 @@ def test_staff_can_open_seeded_account_health_page(api_client, staff_user, proje
         {
             "start": "2026-01-01T00:00:00Z",
             "end": "2026-02-01T00:00:00Z",
+            "profile_filters": '{"contact_center_plan": "growth"}',
         },
     )
 
     assert response.status_code == 200
+    assert parse_qs(urlsplit(response.context["dashboard_url"]).query)["profile_filters"] == [
+        '{"contact_center_plan": "growth"}'
+    ]
     assert response.context["health"]["account"]["group_key"] == "acme"
     assert b"Account health" in response.content
     assert b"Entitlement status" in response.content
     assert b"Usage tier" in response.content
     assert b"Later-window usage" in response.content
     assert b"Needs Attention" in response.content
-    assert b"Agents with call activity" in response.content
+    assert b"Users with core activity" in response.content
+    assert b"Latest product events across all available dates." in response.content
     assert b"Usage health" in response.content
     assert b"Last core activity" in response.content
     assert b"Last observed Call initiated" not in response.content
@@ -243,13 +250,16 @@ def test_dashboard_uses_honest_labels_for_derived_reports(
     )
 
     assert response.status_code == 200
+    assert response.context["dashboard_bootstrap"]["accountUrlTemplate"].endswith(
+        "/accounts/__group_key__/"
+    )
     assert b'feature_audit: "adoption summary"' in response.content
     assert b'engagement: "usage tiers"' in response.content
     assert b'"repeat usage"' in response.content
-    assert b'label: "High-frequency accounts"' in response.content
+    assert b"At a glance" in response.content
     assert b"distinct group count" not in response.content
     assert b"distinct id count" not in response.content
-    assert b"renderAttentionSection" in response.content
+    assert b"renderSlippingAway" in response.content
 
 
 def test_dashboard_template_uses_compact_desktop_layout(
@@ -268,7 +278,7 @@ def test_dashboard_template_uses_compact_desktop_layout(
     assert response.status_code == 200
     assert b'class="control-panel"' in response.content
     assert b'class="executive-grid"' in response.content
-    assert b"Top 5 accounts shown" in response.content
+    assert b"ranked ${groupLabel} shown" in response.content
     assert b"hover for values" not in response.content
 
 

@@ -1,3 +1,4 @@
+import json
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -17,6 +18,9 @@ from analytics_platform.semantics.reporting import (
     execute_account_health,
     execute_dashboard,
     resolve_dashboard,
+)
+from analytics_platform.semantics.reporting_contracts import (
+    validate_dashboard_profile_filters,
 )
 from analytics_platform.semantics.serializers import DashboardResultQuerySerializer
 
@@ -56,15 +60,17 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
         kwargs={"project_id": project.pk, "dashboard_key": dashboard.key},
     )
     initial_period = _initial_period(request)
-    account_url_template = reverse(
-        "account-health-demo",
-        kwargs={
-            "project_id": project.pk,
-            "product_key": product_key,
-            "dashboard_key": dashboard.key,
-            "group_key": "__group_key__",
-        },
-    )
+    account_url_template = None
+    if dashboard.layout.get("account_health"):
+        account_url_template = reverse(
+            "account-health-demo",
+            kwargs={
+                "project_id": project.pk,
+                "product_key": product_key,
+                "dashboard_key": dashboard.key,
+                "group_key": "__group_key__",
+            },
+        )
     return render(
         request,
         "semantics/dashboard_demo.html",
@@ -80,6 +86,7 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
                 "initialStart": initial_period["start"] if initial_period else None,
                 "initialEnd": initial_period["end"] if initial_period else None,
                 "accountUrlTemplate": account_url_template,
+                "groupType": dashboard.layout.get("group_type"),
                 "filterOptions": _dashboard_filter_options(project, dashboard),
             },
         },
@@ -117,7 +124,16 @@ def account_health_demo(
             "dashboard_key": dashboard_key,
         },
     )
-    dashboard_url = f"{dashboard_url}?{urlencode(period.as_dict())}"
+    dashboard_query = period.as_dict()
+    raw_filters = request.GET.get("profile_filters")
+    if raw_filters:
+        try:
+            filters = validate_dashboard_profile_filters(json.loads(raw_filters))
+        except ValueError:
+            pass
+        else:
+            dashboard_query["profile_filters"] = json.dumps(filters)
+    dashboard_url = f"{dashboard_url}?{urlencode(dashboard_query)}"
     return render(
         request,
         "semantics/account_health.html",
