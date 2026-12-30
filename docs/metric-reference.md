@@ -68,8 +68,8 @@ it can enter every interval in which the entry behavior occurs. Set `return_beha
 different qualifying action for returns. The cohort size is the number of entrants. Offset zero is
 the acquisition baseline. Each later cell counts distinct entrants with a qualifying return in
 that interval and divides by cohort size. Aggregate retention divides the sum of retained counts by
-the sum of cohort sizes for each offset. It uses all cohorts at that offset, including cohorts
-whose final bucket is partial. A 2-member cohort with 1 returner and an 8-member cohort with 2
+the sum of cohort sizes for each offset. It excludes buckets
+that extend past the report end; those cells are returned with `complete: false`. A 2-member cohort with 1 returner and an 8-member cohort with 2
 returners give an aggregate of 30%. This measures behavior.
 
 **Activation (`activation`).** Each milestone’s numerator is the count of eligible groups that met
@@ -79,12 +79,14 @@ default, the denominator is the selected current-profile audience and events are
 report window. With `entry_behavior_key` and `window_days`, the denominator is eligible groups whose
 first matching entry falls inside the report window. Each group’s countdown starts at entry. Its
 events qualify through the earlier of its exclusive deadline and the report end. Recent entrants
-can have partial follow-up. Milestones can occur in any order. Empty denominators yield 0%.
+can have partial follow-up and are reported as `in_progress` until the report reaches their
+deadline, then `not_activated`. Milestones can occur in any order. Empty denominators yield 0%.
 
 **Funnels (`funnel`).** Count distinct correlation keys that reach each configured step in order.
-The key can be a group, actor, or supported event property. Each step requires a distinct later
+The key can be a group, actor, or supported event property. A step names either a raw event and
+product or a `behavior_key`, which applies that behavior's complete condition. Each step requires a distinct later
 occurrence, with timestamp and UUID ordering occurrences. Optional `conversion_window_days`
-limits elapsed time between consecutive steps; omitted means no inter-step limit inside the report
+limits elapsed time between consecutive steps, and repeating a step restarts its window; omitted means no inter-step limit inside the report
 window. The denominator is the set that reached the first step. Each step returns conversion from
 the start; steps after the first also return `conversion_rate_from_previous`. Overall completion
 uses the final step as its numerator. The empty starter cohort yields 0%. The report window bounds

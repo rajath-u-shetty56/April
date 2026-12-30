@@ -11,8 +11,13 @@ from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 from analytics_platform.analytics.contracts import AnalyticsInputError, Scope, TimeRange
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
-from analytics_platform.semantics.models import ReportType, SemanticDefinitionStatus
+from analytics_platform.semantics.models import (
+    ReportDefinition,
+    ReportType,
+    SemanticDefinitionStatus,
+)
 from analytics_platform.semantics.query_compiler import apply_event_condition, apply_group_condition
+from analytics_platform.semantics.reporting_contracts import ReportConfigurationError
 from analytics_platform.semantics.services import resolve_audience
 
 MAX_REPORT_GROUPS = 20_000
@@ -352,11 +357,17 @@ def _execute_dashboard_report(
             group_scope=group_scope,
             profile_filters=profile_filters,
         )
-    except AnalyticsInputError as error:
+    except (AnalyticsInputError, ReportConfigurationError) as error:
+        try:
+            report = _definition_metadata(
+                _resolve_definition(ReportDefinition, project, product_key, report_key, "report")
+            )
+        except AnalyticsInputError:
+            report = {"key": report_key, "name": report_key}
         return {
             "scope": Scope(project.pk).to_dict(),
             "period": period.as_dict(),
-            "report": {"key": report_key, "name": report_key},
+            "report": report,
             "data": None,
             "presentation": {},
             "error": {"message": str(error)},

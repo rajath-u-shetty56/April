@@ -15,6 +15,7 @@ from django.db.models import (
     Max,
     Min,
     Q,
+    QuerySet,
     Sum,
     TextField,
     Value,
@@ -636,7 +637,39 @@ def query_matching_event_rows(
         aggregations=({"kind": "event_count", "label": "events"},),
         limit=1,
     )
-    query = _filtered_event_queryset(project, period, compiled)
+    return _bounded_event_rows(_filtered_event_queryset(project, period, compiled), maximum_rows)
+
+
+def query_event_queryset_rows(
+    project: Project,
+    *,
+    events: QuerySet,
+    period: TimeRange,
+    group_type: str | None,
+    correlation_property_name: str | None = None,
+    maximum_rows: int = MAX_MATCHING_EVENT_ROWS,
+) -> tuple[dict[str, object], ...]:
+    """Return the same evidence for events already selected by a reviewed definition."""
+    query = events.filter(
+        project=project,
+        timestamp__gte=period.start,
+        timestamp__lt=period.end,
+    )
+    if group_type is not None:
+        query = query.filter(groups__has_key=group_type)
+    if correlation_property_name is not None:
+        populations = query.order_by().values_list("event", "properties__product").distinct()
+        for event_name, product in populations:
+            _resolve_property(
+                project,
+                event=event_name,
+                product=product if isinstance(product, str) else None,
+                property_name=correlation_property_name,
+            )
+    return _bounded_event_rows(query, maximum_rows)
+
+
+def _bounded_event_rows(query, maximum_rows):
     total = query.count()
     if total > maximum_rows:
         raise AnalyticsInputError(

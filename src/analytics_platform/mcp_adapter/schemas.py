@@ -113,10 +113,21 @@ class SemanticReportResultOutput(OutputModel):
     presentation: dict[str, Any]
 
 
+class SemanticReportErrorOutput(OutputModel):
+    """A dashboard report that failed without preventing the other reports from running."""
+
+    scope: ScopeOutput
+    period: dict[str, str]
+    report: dict[str, str]
+    data: None
+    presentation: dict[str, Any]
+    error: dict[str, str]
+
+
 class SemanticDashboardSectionOutput(OutputModel):
     key: str
     title: str
-    reports: list[SemanticReportResultOutput]
+    reports: list[SemanticReportResultOutput | SemanticReportErrorOutput]
 
 
 class SemanticDashboardOutput(OutputModel):

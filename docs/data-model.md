@@ -90,8 +90,7 @@ needed. Controlled deletions remain possible, without database triggers.
 
 B-tree indexes cover `(project, timestamp)`, `(project, event, timestamp)`, and
 `(project, distinct_id, timestamp)`. The `(project, uuid)` constraint supports retry
-lookup. PostgreSQL deployments also add a GIN index on `groups` for group-key
-filters. Arbitrary JSON property paths still have no indexes.
+lookup. Group keys and arbitrary JSON property paths have no indexes.
 
 ## GroupProfile
 

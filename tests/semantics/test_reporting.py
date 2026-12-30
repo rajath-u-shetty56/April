@@ -2,6 +2,7 @@ from datetime import UTC, datetime
 from uuid import uuid4
 
 import pytest
+from django.core.exceptions import ValidationError
 from django.core.management import call_command
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
@@ -120,9 +121,13 @@ def test_kpi_trend_ranking_and_adoption_reports(project):
     trend = execute_report(
         project, product_key="contact_center", report_key="weekly_calls", period=_period()
     )["data"]
-    assert [row["value"] for row in trend["rows"] if row["value"]] == [1, 2]
-    assert sum(row["value"] for row in trend["rows"]) == 3
-    assert len(trend["rows"]) >= 2
+    assert trend["rows"] == [
+        {"period_start": "2025-12-29T00:00:00Z", "value": 0},
+        {"period_start": "2026-01-05T00:00:00Z", "value": 1},
+        {"period_start": "2026-01-12T00:00:00Z", "value": 2},
+        {"period_start": "2026-01-19T00:00:00Z", "value": 0},
+        {"period_start": "2026-01-26T00:00:00Z", "value": 0},
+    ]
     ranking = execute_report(
         project, product_key="contact_center", report_key="top_accounts", period=_period()
     )["data"]
@@ -476,6 +481,25 @@ def test_account_health_combines_usage_features_and_risk(project):
         "event": "listen_started",
         "timestamp": "2026-01-12T00:00:00Z",
     }
+
+
+@pytest.mark.parametrize(("account", "listens"), [("acme", True), ("bravo", False)])
+def test_account_health_finds_each_account_despite_report_list_limits(project, account, listens):
+    _seed(project)
+    call_command("seed_contact_center_reporting", project_id=str(project.id))
+
+    result = execute_account_health(
+        project,
+        product_key="contact_center",
+        dashboard_key="pm_overview",
+        group_key=account,
+        period=_period(),
+    )
+
+    assert result["account"]["group_key"] == account
+    assert result["usage"]["change_status"] == "became_inactive"
+    features = {feature["key"]: feature["adopted"] for feature in result["features"]}
+    assert features["supervisor_listen"] is listens
 
 
 def test_account_health_marks_dormant_and_ineligible_accounts(project):
@@ -890,3 +914,174 @@ def test_feature_audit_distinguishes_adoption_popularity_and_frequency(project):
     assert feature["adoption_rate"] == 33.33
     assert feature["popularity_rate"] == 50
     assert feature["frequency_rate"] == 33.33
+
+
+def _behavior(project, key, condition):
+    return BehaviorDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key=key,
+        name=key.replace("_", " ").title(),
+        status=SemanticDefinitionStatus.PUBLISHED,
+        condition=condition,
+    )
+
+
+def _event_is(name):
+    return {"path": "event", "operator": "equals", "value": name}
+
+
+def _run(project, key):
+    return execute_report(
+        project, product_key="contact_center", report_key=key, period=_period()
+    )["data"]
+
+
+@pytest.mark.parametrize(
+    ("finish_day", "window_days", "completed"),
+    [(21, 7, 1), (27, 7, 1), (28, 7, 0), (28, None, 1)],
+)
+def test_funnel_conversion_window_restarts_when_a_step_repeats(
+    project, finish_day, window_days, completed
+):
+    for name, day in (("started", 1), ("started", 20), ("finished", finish_day)):
+        _event(project, name, "user:1", "acme", datetime(2026, 1, day, tzinfo=UTC))
+    configuration = {
+        "correlation": {"kind": "distinct_id"},
+        "steps": [
+            {"label": "started", "event": "started", "product": "contact_center"},
+            {"label": "finished", "event": "finished", "product": "contact_center"},
+        ],
+    }
+    if window_days:
+        configuration["conversion_window_days"] = window_days
+    _report(project, "flow", ReportType.FUNNEL, configuration)
+
+    result = _run(project, "flow")
+
+    assert result["started_cohort_count"] == 1
+    assert result["completed_cohort_count"] == completed
+    assert result["steps"][1]["conversion_rate_from_previous"] == completed * 100
+
+
+def test_funnel_behavior_step_applies_the_complete_condition(project):
+    for actor, name, plan in (
+        ("free", "upgraded", "free"),
+        ("paid", "upgraded", "paid"),
+        ("trial", "converted", "paid"),
+    ):
+        Event.objects.create(
+            project=project,
+            uuid=uuid4(),
+            event=name,
+            distinct_id=actor,
+            timestamp=datetime(2026, 1, 2, tzinfo=UTC),
+            groups={"account": "acme"},
+            properties={"product": "contact_center", "plan": plan},
+        )
+        _event(project, "finished", actor, "acme", datetime(2026, 1, 3, tzinfo=UTC))
+    _behavior(
+        project,
+        "paid_start",
+        {
+            "all": [
+                {"any": [_event_is("upgraded"), _event_is("converted")]},
+                {"path": "properties.plan", "operator": "equals", "value": "paid"},
+            ]
+        },
+    )
+    _report(
+        project,
+        "paid_flow",
+        ReportType.FUNNEL,
+        {
+            "correlation": {"kind": "distinct_id"},
+            "steps": [
+                {"behavior_key": "paid_start"},
+                {"label": "finished", "event": "finished", "product": "contact_center"},
+            ],
+        },
+    )
+
+    result = _run(project, "paid_flow")
+
+    assert result["steps"][0]["behavior_key"] == "paid_start"
+    assert result["steps"][0]["label"] == "Paid Start"
+    assert result["started_cohort_count"] == 2
+    assert result["completed_cohort_count"] == 2
+
+
+def test_dashboard_keeps_running_when_one_report_is_misconfigured(project):
+    _seed(project)
+    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    _report(project, "broken", ReportType.KPI, {"behavior_key": "missing_behavior"})
+    DashboardDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="mixed",
+        name="Mixed",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        layout={"sections": [{"key": "all", "title": "All", "reports": ["broken", "calls"]}]},
+    )
+
+    result = execute_dashboard(
+        project, product_key="contact_center", dashboard_key="mixed", period=_period()
+    )
+
+    broken, calls = result["sections"][0]["reports"]
+    assert broken["data"] is None
+    assert broken["report"]["type"] == ReportType.KPI
+    assert broken["error"] == {"message": "published behavior was not found"}
+    assert calls["data"]["value"] == 3
+
+
+@pytest.mark.parametrize(
+    ("entry_day", "status"), [(24, "not_activated"), (25, "not_activated"), (26, "in_progress")]
+)
+def test_activation_is_in_progress_only_while_its_window_is_open(project, entry_day, status):
+    _seed(project)
+    _behavior(project, "entered", _event_is("entered"))
+    _behavior(project, "finished", _event_is("finished"))
+    _event(project, "entered", "user:1", "acme", datetime(2026, 1, entry_day, tzinfo=UTC))
+    _report(
+        project,
+        "onboarding",
+        ReportType.ACTIVATION,
+        {
+            "group_type": "account",
+            "audience_key": "active_contact_center_accounts",
+            "entry_behavior_key": "entered",
+            "window_days": 7,
+            "milestones": [
+                {"key": "entered", "label": "Entered", "behavior_key": "entered"},
+                {"key": "finished", "label": "Finished", "behavior_key": "finished"},
+            ],
+        },
+    )
+
+    (account,) = _run(project, "onboarding")["groups"]["items"]
+
+    assert account["activation_status"] == status
+
+
+def test_publishing_rejects_missing_references_and_behavior_step_overrides(project):
+    report = ReportDefinition(
+        project=project,
+        product_key="contact_center",
+        key="missing",
+        name="Missing",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=ReportType.KPI,
+        configuration={"behavior_key": "missing_behavior"},
+    )
+    with pytest.raises(ValidationError, match="missing_behavior"):
+        report.full_clean()
+
+    _behavior(project, "entered", _event_is("entered"))
+    report.report_type = ReportType.FUNNEL
+    report.configuration = {
+        "correlation": {"kind": "distinct_id"},
+        "steps": [{"behavior_key": "entered", "filters": []}, {"behavior_key": "entered"}],
+    }
+    with pytest.raises(ValidationError, match="behavior condition"):
+        report.full_clean()

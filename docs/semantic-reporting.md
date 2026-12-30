@@ -91,8 +91,12 @@ accepts the same optional `dashboard_key` plus `profile_filters` pair as the das
 you need dashboard-scoped group filters on a single report. `get_account_health` returns the same
 account-level evidence and deterministic health classification shown by the UI. The MCP therefore
 uses the same calculations as the dashboard instead of maintaining a parallel analytics
-implementation. Analytics MCP tools and the semantic reporting HTTP APIs apply a configured
-statement timeout and response-size bound through the shared analytics execution helpers.
+implementation. Analytics MCP tools, the dashboard results API, and the account health page apply
+a configured per-statement timeout and response-size bound through the shared analytics execution
+helpers. The HTTP endpoints return 400 when a limit is exceeded.
+
+If one dashboard report has invalid input or configuration, its entry contains `data: null` and
+`error.message` while the other reports still run. Exceeding a limit fails the whole dashboard.
 
 The internal dashboard supports date presets and current-profile filters configured by the
 dashboard definition. Contact Center currently exposes customer segment, plan, and entitlement

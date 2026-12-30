@@ -327,6 +327,75 @@ async def test_semantic_reporting_tools_discover_and_execute_published_dashboard
     assert report.structured_content["presentation"]["visualization"] == "metric"
 
 
+def _add_filtered_and_broken_reports(project):
+    for group_key, plan in (("acme", "pro"), ("bravo", "basic")):
+        GroupProfile.objects.create(
+            project=project,
+            group_type="account",
+            group_key=group_key,
+            properties={"plan": plan},
+        )
+    _event(
+        project,
+        "call_initiated",
+        "2026-01-11T00:00:00+00:00",
+        {"account": "bravo"},
+        {"product": "contact_center"},
+        distinct_id="agent:2",
+    )
+    ReportDefinition.objects.create(
+        project=project,
+        product_key="contact_center",
+        key="broken",
+        name="Broken",
+        status=SemanticDefinitionStatus.PUBLISHED,
+        report_type=ReportType.KPI,
+        configuration={"behavior_key": "missing_behavior"},
+    )
+    DashboardDefinition.objects.filter(project=project, key="pm_overview").update(
+        layout={
+            "group_type": "account",
+            "filter_properties": ["plan"],
+            "sections": [
+                {"key": "overview", "title": "Overview", "reports": ["broken", "total_calls"]}
+            ],
+        }
+    )
+
+
+@pytest.mark.anyio
+async def test_semantic_report_filters_and_failed_dashboard_reports(project):
+    await sync_to_async(_seed_semantic_dashboard)(project)
+    await sync_to_async(_add_filtered_and_broken_reports)(project)
+    period = {"start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"}
+    report_args = {"product_key": "contact_center", "report_key": "total_calls", **period}
+    filters = {"profile_filters": {"plan": "pro"}}
+
+    async with Client(create_server(project.pk)) as client:
+        unfiltered = await client.call_tool("run_semantic_report", report_args)
+        filtered = await client.call_tool(
+            "run_semantic_report", {**report_args, **filters, "dashboard_key": "pm_overview"}
+        )
+        missing_dashboard = await client.call_tool(
+            "run_semantic_report", {**report_args, **filters}
+        )
+        dashboard = await client.call_tool(
+            "run_semantic_dashboard",
+            {"product_key": "contact_center", "dashboard_key": "pm_overview", **period},
+        )
+    await sync_to_async(connections.close_all)()
+
+    assert unfiltered.structured_content["data"]["value"] == 2
+    assert filtered.structured_content["data"]["value"] == 1
+    assert missing_dashboard.is_error is True
+    assert "dashboard_key is required" in str(missing_dashboard.content)
+    assert dashboard.is_error is False, dashboard.content
+    broken, calls = dashboard.structured_content["sections"][0]["reports"]
+    assert broken["data"] is None
+    assert broken["error"] == {"message": "published behavior was not found"}
+    assert calls["data"]["value"] == 2
+
+
 def test_activity_property_filter_inherits_event_and_product_from_its_rule():
     value = ActivityPropertyFilterInput(
         property_name="priority",

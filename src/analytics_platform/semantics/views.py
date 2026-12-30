@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 from django.contrib.admin.views.decorators import staff_member_required
-from django.http import Http404
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from rest_framework import status
@@ -13,7 +13,10 @@ from rest_framework.views import APIView
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.catalog.models import Project
-from analytics_platform.common.analytics_execution import run_bounded_analytics_query
+from analytics_platform.common.analytics_execution import (
+    AnalyticsLimitError,
+    run_bounded_analytics_query,
+)
 from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.reporting import (
     execute_account_health,
@@ -110,13 +113,17 @@ def account_health_demo(
         end = datetime.now(UTC)
         period = TimeRange.create(end - timedelta(days=30), end)
     try:
-        health = execute_account_health(
-            project,
-            product_key=product_key,
-            dashboard_key=dashboard_key,
-            group_key=group_key,
-            period=period,
+        health = run_bounded_analytics_query(
+            lambda: execute_account_health(
+                project,
+                product_key=product_key,
+                dashboard_key=dashboard_key,
+                group_key=group_key,
+                period=period,
+            )
         )
+    except AnalyticsLimitError as error:
+        return HttpResponse(str(error), status=400, content_type="text/plain")
     except AnalyticsInputError as error:
         raise Http404(str(error)) from error
     dashboard_url = reverse(

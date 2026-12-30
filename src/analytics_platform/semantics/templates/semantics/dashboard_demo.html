@@ -570,6 +570,12 @@
     }
 
     function renderReport(result, period) {
+      if (result.error) {
+        return `<article id="report-${escapeHtml(result.report.key)}" class="card">
+          <div class="card-head"><h3>${escapeHtml(result.report.name)}</h3></div>
+          <p class="message error">This report could not be calculated: ${escapeHtml(result.error.message)}</p>
+        </article>`;
+      }
       const type = result.report.type;
       const typeLabels = {
         feature_audit: "adoption summary",
@@ -610,6 +616,7 @@
       }
       dashboardGroups = payload.groups || {};
       const signals = payload.sections.flatMap((section) => section.reports).flatMap(({report, data}) => {
+        if (!data) return [];
         if (report.type === "kpi" && Number.isFinite(data.value)) {
           return [{report, value: formatNumber(data.value), note: data.comparison?.change_percent == null
             ? "" : `${data.comparison.change_percent}% versus the previous window`}];

@@ -4,11 +4,13 @@ from uuid import uuid4
 
 import pytest
 from django.core.management import call_command
+from django.db import connection
 from rest_framework.test import APIClient
 
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics import views
 from analytics_platform.semantics.models import (
     BehaviorDefinition,
     DashboardDefinition,
@@ -314,3 +316,36 @@ def test_account_health_page_supports_generic_group_keys_and_zero_values(
     assert response.status_code == 200
     assert b"Licensed-agent usage" not in response.content
     assert b"No activity" in response.content
+
+
+def _slow_query(*args, **kwargs):
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT pg_sleep(5)")
+
+
+@pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL statement timeout")
+def test_reporting_endpoints_return_400_when_a_query_times_out(
+    api_client, staff_user, project, settings, monkeypatch
+):
+    _seed_dashboard(project)
+    settings.ANALYTICS_QUERY_TIMEOUT_MS = 50
+    monkeypatch.setattr(views, "execute_dashboard", _slow_query)
+    monkeypatch.setattr(views, "execute_account_health", _slow_query)
+    period = {"start": "2026-01-01T00:00:00Z", "end": "2026-02-01T00:00:00Z"}
+    api_client.force_login(staff_user)
+
+    page = api_client.get(
+        f"/demo/projects/{project.id}/products/contact_center/dashboards/"
+        "pm_overview/accounts/acme/",
+        period,
+    )
+    api_client.force_authenticate(staff_user)
+    results = api_client.get(
+        f"/api/v1/projects/{project.id}/dashboards/pm_overview/results/",
+        {"product_key": "contact_center", **period},
+    )
+
+    assert page.status_code == 400
+    assert b"time limit" in page.content
+    assert results.status_code == 400
+    assert "time limit" in results.data["error"]

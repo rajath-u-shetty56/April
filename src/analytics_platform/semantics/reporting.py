@@ -117,7 +117,7 @@ def execute_report(
             project,
             group_type=config.get("group_type"),
             period=period,
-            steps=resolve_funnel_steps(project, product_key, config["steps"]),
+            steps=resolve_funnel_steps(project, product_key, config["steps"], period),
             correlation=config["correlation"],
             group_filters=[
                 *config.get("group_filters", ()),

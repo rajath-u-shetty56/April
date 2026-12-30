@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from statistics import median
 from uuid import UUID
 
+from django.db.models import QuerySet
 from django.db.models.fields.json import KeyTransform
 
 from analytics_platform.analytics.comparisons import QuerySnapshot, compare_snapshots
@@ -21,6 +22,7 @@ from analytics_platform.analytics.contracts import (
 from analytics_platform.analytics.query import (
     MAX_COMPARISON_GROUPS,
     MAX_FILTER_VALUES,
+    query_event_queryset_rows,
     query_group_buckets,
     query_matching_event_rows,
 )
@@ -53,6 +55,18 @@ class ActivityRule:
 
     def to_dict(self):
         return {"label": self.label, "event": self.event, "product": self.product}
+
+
+@dataclass(frozen=True)
+class BehaviorStep:
+    """A funnel step whose events were selected by a reviewed behavior condition."""
+
+    label: str
+    behavior_key: str
+    events: QuerySet
+
+    def to_dict(self):
+        return {"label": self.label, "behavior_key": self.behavior_key}
 
 
 @dataclass(frozen=True)
@@ -421,13 +435,7 @@ def analyze_group_funnel(
         raise AnalyticsInputError("group_type is required to apply funnel group filters")
     if group_filters and state_basis is None:
         raise AnalyticsInputError("state_basis is required when funnel group filters are supplied")
-    rules = _compile_activity_rules(
-        project,
-        steps,
-        correlation_group_type,
-        minimum=2,
-        maximum=MAX_FUNNEL_STEPS,
-    )
+    rules = _compile_funnel_steps(project, steps, correlation_group_type)
     filters = (
         _compile_group_filters(project, correlation_group_type, group_filters)
         if group_filters
@@ -448,16 +456,25 @@ def analyze_group_funnel(
     )
 
     cohort_events: dict[tuple[str, object], list[tuple[int, datetime, UUID]]] = defaultdict(list)
+    row_group_type = correlation_group_type if correlation_kind == "group_key" or filters else None
     for step_index, rule in enumerate(rules):
-        for row in query_matching_event_rows(
-            project,
-            period=period,
-            filters=_event_filters(rule),
-            group_type=(
-                correlation_group_type if correlation_kind == "group_key" or filters else None
-            ),
-            correlation_property_name=correlation_property_name,
-        ):
+        if isinstance(rule, BehaviorStep):
+            step_rows = query_event_queryset_rows(
+                project,
+                events=rule.events,
+                period=period,
+                group_type=row_group_type,
+                correlation_property_name=correlation_property_name,
+            )
+        else:
+            step_rows = query_matching_event_rows(
+                project,
+                period=period,
+                filters=_event_filters(rule),
+                group_type=row_group_type,
+                correlation_property_name=correlation_property_name,
+            )
+        for row in step_rows:
             correlation_value = (
                 row["groups"].get(correlation_group_type)
                 if correlation_kind == "group_key"
@@ -490,26 +507,23 @@ def analyze_group_funnel(
 
     reached_by_step: list[list[tuple[str, object]]] = [[] for _ in rules]
     for cohort_key, events in cohort_events.items():
-        next_step = 0
-        previous_occurrence = None
-        for step_index, timestamp, event_uuid in sorted(events, key=lambda row: (row[1], row[2])):
-            occurrence = (timestamp, event_uuid)
-            if step_index != next_step or (
-                previous_occurrence is not None and occurrence <= previous_occurrence
-            ):
-                continue
-            if (
-                conversion_window is not None
-                and previous_occurrence is not None
-                and timestamp - previous_occurrence[0] > conversion_window
-            ):
-                continue
-            next_step += 1
-            previous_occurrence = occurrence
-            if next_step == len(rules):
-                break
-        for step_index in range(next_step):
-            reached_by_step[step_index].append(cohort_key)
+        # Keep the latest time each step was validly reached: a repeated step can restart the
+        # conversion window, and the latest predecessor is always the best one for later events.
+        # Later steps go first within one event so it cannot satisfy two consecutive steps.
+        latest: list[datetime | None] = [None] * len(rules)
+        for step_index, timestamp, _event_uuid in sorted(
+            events, key=lambda row: (row[1], row[2], -row[0])
+        ):
+            if step_index > 0:
+                previous = latest[step_index - 1]
+                if previous is None or (
+                    conversion_window is not None and timestamp - previous > conversion_window
+                ):
+                    continue
+            latest[step_index] = timestamp
+        for step_index, reached_at in enumerate(latest):
+            if reached_at is not None:
+                reached_by_step[step_index].append(cohort_key)
     reached_by_step = [sorted(cohorts) for cohorts in reached_by_step]
     started = len(reached_by_step[0])
     step_results = []
@@ -800,7 +814,7 @@ def _activity_snapshot(result: GroupActivityResult, limit):
 
 
 def _compile_activity_rules(
-    project, values, group_type, *, minimum, maximum=MAX_GROUP_ACTIVITY_RULES
+    project, values, group_type, *, minimum, maximum=MAX_GROUP_ACTIVITY_RULES, start_index=0
 ):
     if not isinstance(values, (list, tuple)) or not minimum <= len(values) <= maximum:
         raise AnalyticsInputError(
@@ -808,7 +822,7 @@ def _compile_activity_rules(
         )
     rules = []
     labels = set()
-    for index, raw in enumerate(values):
+    for index, raw in enumerate(values, start=start_index):
         item = _mapping(raw, f"activity_rules[{index}]")
         _reject_extra_keys(
             item, {"label", "event", "product", "filters"}, f"activity_rules[{index}]"
@@ -849,6 +863,27 @@ def _compile_activity_rules(
             )
         )
     return tuple(rules)
+
+
+def _compile_funnel_steps(project, steps, group_type):
+    if not isinstance(steps, (list, tuple)) or not 2 <= len(steps) <= MAX_FUNNEL_STEPS:
+        raise AnalyticsInputError(
+            f"activity rules must contain between 2 and {MAX_FUNNEL_STEPS} items"
+        )
+    compiled = []
+    for index, step in enumerate(steps):
+        if isinstance(step, BehaviorStep):
+            _label(step.label, "funnel step label")
+            compiled.append(step)
+        else:
+            compiled.extend(
+                _compile_activity_rules(
+                    project, [step], group_type, minimum=1, start_index=index
+                )
+            )
+    if len({step.label for step in compiled}) != len(compiled):
+        raise AnalyticsInputError("activity rule labels must be unique")
+    return tuple(compiled)
 
 
 def _funnel_correlation_key(value, *, allow_number):

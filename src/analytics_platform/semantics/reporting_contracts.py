@@ -200,6 +200,13 @@ def validate_report_configuration(report_type: str, config: object) -> None:
             raise ReportConfigurationError(f"Funnel step {index} must be an object.")
         if step.get("behavior_key"):
             _nonblank(step["behavior_key"], f"steps[{index}].behavior_key")
+            if step.get("label") is not None:
+                _nonblank(step["label"], f"steps[{index}].label")
+            if set(step) - {"behavior_key", "label"}:
+                raise ReportConfigurationError(
+                    f"steps[{index}] uses a behavior; put its event, product, and filters "
+                    "in the behavior condition."
+                )
             continue
         for field in ("label", "event", "product"):
             _nonblank(step.get(field), f"steps[{index}].{field}")

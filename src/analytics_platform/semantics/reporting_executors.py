@@ -629,7 +629,7 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
         elif entry_key and key in entry_times and window_days is not None:
             window_end = entry_times[key] + timedelta(days=window_days)
             activation_status = (
-                "in_progress" if period.end <= window_end else "not_activated"
+                "in_progress" if period.end < window_end else "not_activated"
             )
         else:
             activation_status = "not_activated"
@@ -877,5 +877,3 @@ def _execute_period_comparison(
             "cancellation, or causation."
         ),
     }
-
-
