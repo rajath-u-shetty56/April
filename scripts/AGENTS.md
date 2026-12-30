@@ -3,6 +3,11 @@
 Repository entry: `AGENTS.md` and `docs/README.md` (mock data and validation tests). Scripts provide
 reproducible setup, mock ingestion, verification, and external comparison data.
 
+| Script | Role |
+| --- | --- |
+| `mock_analytics_dataset.py` | Tier 0–2 synthetic multi-product dataset |
+| `low_cadence_b2b_dataset.py` | Tier 4 sparse monthly enterprise fixture — see `docs/research/stress-test-low-cadence-b2b.md` |
+
 - Keep fixtures deterministic: fixed seeds, explicit time ranges, stable account and actor keys.
 - Treat generated data as realistic B2B SaaS behavior, not as a hidden dependency of production code.
 - Use the public ingestion contract whenever the script is meant to simulate a producer.

@@ -32,7 +32,7 @@ is enough.
 ## Commands
 
 ```sh
-# Tier 0–2 (default; matches CI validation.yml)
+# Tier 0–4 default gate (matches CI validation.yml; OULAD still skips without zip)
 uv run pytest tests/validation/ -q
 
 # OULAD opt-in (Tier 3; see validation-oulad.yml for nightly)
