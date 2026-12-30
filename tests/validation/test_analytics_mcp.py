@@ -3,11 +3,9 @@ from datetime import timedelta
 
 import pytest
 from mcp.client import Client
-from rest_framework.test import APIClient
 
-from analytics_platform.ingestion.credentials import create_credential
 from analytics_platform.mcp_adapter.server import create_server
-from scripts.mock_analytics_dataset import ANALYSIS_CUTOFF, BATCH_SIZE, DATASET_START, build_dataset
+from scripts.mock_analytics_dataset import ANALYSIS_CUTOFF, DATASET_START
 
 pytestmark = pytest.mark.django_db(transaction=True)
 
@@ -18,22 +16,8 @@ def anyio_backend():
 
 
 @pytest.fixture
-def ingested_validation_dataset(project):
-    _, secret = create_credential(project, name="generic-analytics-mcp-validation")
-    producer = APIClient()
-    producer.credentials(HTTP_AUTHORIZATION=f"Bearer {secret}")
-    dataset = build_dataset()
-    for profile in dataset.profile_events:
-        response = producer.post("/api/v1/capture/", profile, format="json")
-        assert response.status_code == 201
-    events = dataset.behavioral_events
-    for index in range(0, len(events), BATCH_SIZE):
-        batch = events[index : index + BATCH_SIZE]
-        response = producer.post("/api/v1/bulk/", {"events": batch}, format="json")
-        assert response.status_code == 200
-        assert response.data["accepted"] == len(batch)
-        assert response.data["rejected"] == 0
-    return dataset
+def ingested_validation_dataset(ingested_mock_dataset):
+    return ingested_mock_dataset
 
 
 async def _call(client, name, arguments, project_id, outputs):
