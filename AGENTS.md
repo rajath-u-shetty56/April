@@ -44,6 +44,7 @@ Full index, code map, test map, and workflows: **[docs/README.md](docs/README.md
 | [docs/semantic-condition-engine.md](docs/semantic-condition-engine.md) | Condition JSON grammar |
 | [docs/customer-onboarding-and-semantic-configuration.md](docs/customer-onboarding-and-semantic-configuration.md) | Target onboarding; what exists vs deferred |
 | [docs/research/june-feature-parity.md](docs/research/june-feature-parity.md) | June backlog and per-feature research |
+| [docs/research/stress-test-program.md](docs/research/stress-test-program.md) | Validation tiers, archetypes, implementation phases |
 | [docs/research/june-platform-research.md](docs/research/june-platform-research.md) | June narrative evidence |
 | [README.md](README.md) | Local dev, mock data, MCP env, pytest |
 

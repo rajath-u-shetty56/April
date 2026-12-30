@@ -24,6 +24,7 @@ update the doc in the same change.
 | Product onboarding / PM templates (design) | [customer-onboarding-and-semantic-configuration.md](customer-onboarding-and-semantic-configuration.md) | [semantics/pm_template.py](../src/analytics_platform/semantics/pm_template.py), seed commands under `semantics/management/commands/` |
 | June parity / backlog | [research/june-feature-parity.md](research/june-feature-parity.md) | Cross-check [metric-reference.md](metric-reference.md); do not implement from research alone |
 | Mock data or PostHog parity scripts | [../scripts/AGENTS.md](../scripts/AGENTS.md), [../README.md](../README.md) | `scripts/mock_analytics_*.py`, `tests/validation/` |
+| Stress-test program (tiers, archetypes) | [research/stress-test-program.md](research/stress-test-program.md) | `tests/validation/` |
 | Cross-domain stress test (education) | [research/oulad-stress-test.md](research/oulad-stress-test.md) | `tests/validation/test_oulad_metrics.py` |
 
 Repository entry for agents: [../AGENTS.md](../AGENTS.md). Skill routers:
