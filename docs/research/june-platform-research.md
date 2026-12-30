@@ -466,7 +466,8 @@ The same events, identities, groups, behaviors, and audiences could support diff
 
 ### Recommendation for April
 
-April's first goal remains internal product analytics. The disposable prototype can show different internal views without inventing separate schemas:
+April's first shipped experiences are PM- and CS-oriented views over shared semantic definitions. A
+disposable prototype can show different role-specific views without inventing separate schemas:
 
 ```text
 Product Manager
@@ -701,7 +702,10 @@ The current direction is:
    platform primitive.
 7. Stress-test incomplete data, evolving properties, late events, historical state, and new questions.
 
-The immediate goal is an internal analytics experience for B2B SaaS teams. Customer-facing portals,
-CRM synchronization, automated alerts, and Sales workflows are supported directions from the June
-research, but remain optional extensions unless explicitly brought into scope.
+April is intended as a **standalone** B2B SaaS analytics product inspired by June-style company-level
+reporting, with deterministic services exposed through dashboards and MCP. Near-term engineering
+focus is validating the schema across multiple real-world use cases, shipping ingestion SDKs, and
+closing metric gaps against June's documented report set before production rollout. Customer-facing
+portals, CRM synchronization, automated alerts, and Sales workflows remain optional extensions
+unless explicitly brought into scope.
 

@@ -174,11 +174,13 @@ the same product scope.
 
 ### ReportDefinition
 
-A reusable calculation configured with one of five generic report types: KPI,
-trend, group ranking, feature adoption, or funnel. The JSON configuration refers
-to published semantic definitions or to the existing structured funnel contract.
-Draft reports may be incomplete; published reports must pass type-specific
-configuration validation.
+A reusable calculation configured with one generic report type. Supported types are
+`kpi`, `trend`, `ranking`, `feature_adoption`, `feature_audit`, `funnel`,
+`activation`, `retention`, `power_usage`, `engagement`, `period_comparison`,
+`slipping_away`, and `seat_utilization`. The JSON configuration refers to published
+semantic definitions or, for funnels, to the existing structured funnel contract in
+`analytics/`. Draft reports may be incomplete; published reports must pass
+type-specific configuration validation in `semantics/reporting_contracts.py`.
 
 ### DashboardDefinition
 
@@ -188,9 +190,17 @@ report is resolved inside the same project and product scope, with project-wide
 fallback where configured.
 
 The reporting runner calculates results on demand in PostgreSQL and returns a
-stable structure that a later API, MCP tool, or frontend can render. Run
-`python manage.py seed_contact_center_reporting --project-id <uuid>` to create the
-initial Contact Center PM reports and dashboard. The command is idempotent.
+stable structure consumed by the dashboard API, MCP tools, and staff demo UI. Example
+configuration commands:
+
+- `python manage.py seed_contact_center_semantics --project-id <uuid>` — behaviors,
+  audiences, and features for the Contact Center template.
+- `python manage.py seed_contact_center_reporting --project-id <uuid>` — hand-tuned
+  Contact Center reports and `pm_overview` dashboard.
+- `python manage.py configure_pm_dashboard --project-id <uuid> --config <file.json>`
+  — preview or apply a generic PM dashboard composed from published keys.
+
+Each command is idempotent within its documented scope.
 
 ### Condition engine
 
@@ -218,10 +228,7 @@ event, actor, and group counts, and calculate feature adoption against a publish
 audience. Feature-adoption denominators currently use `current_group_profile`; they
 must not be interpreted as historical period-end entitlement.
 
-Run `python manage.py seed_contact_center_semantics --project-id <uuid>` to create
-the initial published Contact Center behaviors, audiences, and features. The
-command is idempotent and updates only its known keys within the selected project
-and `contact_center` product scope.
+See the command list under `DashboardDefinition` for Contact Center and PM template setup.
 
 ## Not implemented
 

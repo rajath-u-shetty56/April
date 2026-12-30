@@ -13,6 +13,7 @@ analytics_platform
 ├── group_analytics # Group profiles and project/group-type property definitions
 ├── ingestion      # Credentials, authentication, validation, and ingestion
 ├── analytics      # Structured, bounded read-only query services
+├── semantics      # Reviewed behaviors, audiences, reports, and dashboard execution
 ├── mcp_adapter    # Typed local MCP tools over the query services
 └── common         # Shared model fields such as UUIDs and timestamps
 ```
@@ -158,6 +159,40 @@ group reconstruction is capped at 100,000 matching profile events, and unscoped 
 analysis is capped at 20,000 groups. Oversized work fails explicitly instead of returning partial
 results.
 
+The MCP server also exposes semantic reporting tools that call the same services as the dashboard
+API: `discover_semantic_reporting`, `run_semantic_dashboard`, `run_semantic_report`, and
+`get_account_health`. Its startup instructions tell clients to begin with semantic discovery when a
+published dashboard can answer the question.
+
+## Semantic reporting
+
+The `semantics` app stores reviewed configuration on top of generic events. `BehaviorDefinition`,
+`AudienceDefinition`, and `FeatureDefinition` describe meaningful actions, eligible populations,
+and stable product capabilities. `ReportDefinition` and `DashboardDefinition` compose those keys into
+reusable calculations and ordered sections. Definitions are project-scoped with optional
+`product_key`; execution resolves product-specific definitions first and can fall back to
+project-wide definitions where configured.
+
+Conditions use the shared grammar documented in `docs/semantic-condition-engine.md`. Published
+behavior conditions compile to PostgreSQL event filters through `semantics/query_compiler.py` and
+`semantics/services.py` (`query_behavior_usage`, `analyze_feature_adoption`). The reporting runner in
+`semantics/reporting.py` executes published report types on demand, reuses generic analytics services
+where a report needs funnels or structured group analysis, and returns evidence suitable for a UI or
+MCP explanation layer. Calculated metric values are not persisted.
+
+Staff can request dashboard results at
+`GET /api/v1/projects/{project_id}/dashboards/{dashboard_key}/results/`. A staff-only demo UI under
+`/demo/` renders the same response structure. Management commands seed example Contact Center
+configuration (`seed_contact_center_semantics`, `seed_contact_center_reporting`) or compose a PM
+dashboard from published keys (`configure_pm_dashboard`). See `docs/semantic-reporting.md` and
+`docs/metric-reference.md` for report types, populations, and formulas.
+
+Most semantic reports that apply audiences, engagement tiers, slipping-away lists, and similar
+population-scoped calculations evaluate audience conditions against **current** `GroupProfile`
+state. The generic group query services in `analytics/` additionally support explicit historical
+state bases (`period_start`, `period_end`, `event_time`) with reliability metadata. Historical
+audience reconstruction for semantic reporting remains deferred.
+
 ## Stored events are append-only
 
 An accepted event represents something that already happened, so normal
@@ -263,9 +298,10 @@ project from being mixed with another project accidentally.
 
 ## Current scope and deferred work
 
-The current code includes the catalog, synchronous ingestion, generic event
-queries, group analytics, comparison queries, and a read-only local MCP. The MCP
-uses deterministic tools rather than generating or executing arbitrary SQL.
+The current code includes the catalog, synchronous ingestion, generic event and
+group queries, semantic definitions, on-demand report and dashboard execution, a
+staff semantic dashboard demo, comparison queries, and a read-only local MCP. The
+MCP uses deterministic tools rather than generating or executing arbitrary SQL.
 
 The following remain intentionally deferred:
 

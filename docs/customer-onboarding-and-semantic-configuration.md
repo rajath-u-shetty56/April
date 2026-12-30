@@ -1,6 +1,8 @@
 # Customer onboarding and semantic configuration
 
-Status: proposed design
+Status: product design. The semantic registry, reporting runner, staff dashboard demo,
+PM template command, and MCP semantic tools are implemented in code. The
+customer-facing onboarding experience described below is not.
 
 ## Why this document exists
 
@@ -17,7 +19,7 @@ April has two layers:
 ```text
 April platform — shared by every SaaS product
 ├── Event ingestion
-├── User and account identity
+├── Actor and group identity (distinct_id and groups; no cross-product person graph)
 ├── Event and property discovery
 ├── Behavior condition engine
 ├── Audience condition engine
@@ -419,32 +421,41 @@ Dashboard request
     → load ReportDefinition
     → resolve FeatureDefinition and BehaviorDefinition
     → resolve AudienceDefinition
-    → query events and historical group state
+    → query events and applicable group state (current profile for most semantic
+      reports today; historical state bases exist in generic group query services)
     → calculate the metric
     → return the value and supporting evidence
 ```
 
 This allows a definition to change without rewriting immutable historical events. Performance optimizations such as cached results, daily summaries, materialized views, or scheduled computed traits can be added later without changing the semantic meaning.
 
-## Initial Contact Center implementation
+## Current implementation status
 
-For the first backend-backed demo:
+The backend path for a configured product demo exists today:
 
-1. Contact Center mock events are sent through April's normal ingestion path.
-2. April stores the events and group history in PostgreSQL.
-3. April stores reviewed behaviors, audiences, and features in the semantic registry.
-4. Contact Center report and dashboard definitions remain in reviewed configuration
-   until their calculation and API contracts are validated.
-5. Django calculates the configured SaaS reports when the dashboard API is requested.
-6. The existing HTML frontend renders the API response.
+1. Events arrive through normal ingestion (mock loaders or API).
+2. PostgreSQL stores immutable events, group profiles, and observational catalogs.
+3. Staff or seed commands publish `BehaviorDefinition`, `AudienceDefinition`,
+   `FeatureDefinition`, `ReportDefinition`, and `DashboardDefinition` records.
+4. `semantics/reporting.py` calculates reports on demand when the dashboard API, MCP,
+   or staff demo requests results.
+5. The staff demo UI renders API responses without embedding product-specific metric
+   logic in the browser.
 
-The first schema iteration persists `BehaviorDefinition`, `AudienceDefinition`, and
-`FeatureDefinition`. Staff can configure them through Django Admin while the
-customer-facing onboarding experience remains deferred.
+**Configuration entry points today**
 
-`ReportDefinition` and `DashboardDefinition` will be added only after the report
-calculations and dashboard response shape are implemented and reviewed. This avoids
-freezing presentation or calculation assumptions into the schema too early.
+- Django Admin for semantic definitions.
+- `seed_contact_center_semantics` and `seed_contact_center_reporting` for the Contact
+  Center reference template.
+- `configure_pm_dashboard` to preview or publish a generic PM dashboard from already
+  published behavior, audience, and feature keys (see below).
+
+**Still deferred**
+
+- Customer-facing onboarding UI (connect data, review catalog, approve suggestions,
+  publish a first dashboard without staff access).
+- Automated semantic suggestions with human approval workflow.
+- Connect-time auto-generation of a default dashboard without explicit configuration.
 
 ## Relationship to the June research
 

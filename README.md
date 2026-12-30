@@ -1,7 +1,8 @@
 # April — Multi-Product Analytics
 
-April is an internal product analytics prototype for collecting business events from multiple
-products and making that data available through deterministic analytics queries and an AI/MCP
+April is a B2B SaaS product analytics platform in active development. It collects business
+events from customer applications, layers reviewed semantic definitions on top of a generic
+event model, and exposes deterministic reporting through dashboards and a read-only MCP
 interface.
 
 ## Demo
@@ -23,8 +24,9 @@ The current implementation includes:
 - a staff-only semantic dashboard demo; and
 - one deterministic dataset that can be loaded into both April and PostHog.
 
-The dashboard is an internal prototype rather than a production customer-facing frontend. The same
-semantic reporting service is available to both the dashboard API and the local MCP.
+The staff dashboard demo validates reporting; a production customer-facing UI and hosted MCP
+transport are not implemented yet. The same semantic reporting services power the dashboard API,
+staff demo, and local MCP.
 
 ## Repository structure
 
@@ -36,6 +38,7 @@ src/analytics_platform/
 ├── group_analytics/ # Current group profiles and group-property catalog entries
 ├── ingestion/       # Credentials, validation, capture, bulk and deduplication
 ├── analytics/       # Generic read-only analytics queries
+├── semantics/       # Semantic definitions and report/dashboard execution
 ├── mcp_adapter/     # Typed MCP tools
 └── common/          # Shared model and property-catalog behavior
 ```
@@ -45,6 +48,8 @@ For the design details, see:
 - [Architecture](docs/architecture.md)
 - [Data model](docs/data-model.md)
 - [Event contract](docs/event-contract.md)
+- [Semantic reporting](docs/semantic-reporting.md)
+- [Metric reference](docs/metric-reference.md)
 - [Ingestion credential decision](docs/ingestion-credentials-decision.md)
 
 ## Prerequisites
@@ -358,8 +363,13 @@ deduplication, and error codes.
 Create or update the Contact Center semantic and reporting definitions for an existing project:
 
 ```bash
+uv run python manage.py seed_contact_center_semantics --project-id '<project UUID>'
 uv run python manage.py seed_contact_center_reporting --project-id '<project UUID>'
 ```
+
+To compose a generic PM dashboard from already published behavior, audience, and feature keys,
+see `configure_pm_dashboard` in
+[customer onboarding](docs/customer-onboarding-and-semantic-configuration.md).
 
 After signing in to Django admin as a staff user, open:
 

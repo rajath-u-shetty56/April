@@ -61,7 +61,15 @@ creating duplicates. It does not change other products or projects.
 
 ## Current boundary
 
-This phase evaluates one condition against an event and optional group state. It
-does not yet translate conditions into database queries, reconstruct historical
-group state, define reports, or render dashboards. Those consumers can reuse this
-grammar without changing the event schema.
+**Implemented:** validate and evaluate conditions in Python; compile published
+behavior and current group-profile audience conditions to PostgreSQL through
+`semantics/query_compiler.py`; enforce publish-time validation so draft definitions
+can be incomplete while published definitions must execute safely.
+
+**Deferred:** reconstruct historical group profile state for semantic audience
+evaluation at report time; change the grammar or strict typing rules without a
+documented migration path.
+
+Report and dashboard models, the reporting runner, and MCP or HTTP adapters reuse
+this grammar but are documented in `docs/semantic-reporting.md` and
+`docs/semantic-query-service.md`.

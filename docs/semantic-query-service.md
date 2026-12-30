@@ -1,14 +1,15 @@
 # Semantic query service design
 
-## Intent
+## Role in the stack
 
-April already stores generic events and can define business concepts such as
-`supervisor_assistance` or `active_contact_center_accounts`. The next step is to
-execute those published definitions against PostgreSQL so reports can ask for a
-feature or audience by stable key instead of rebuilding raw event filters.
+April stores generic events and reviewed semantic definitions such as
+`supervisor_assistance` or `active_contact_center_accounts`. This document
+describes the **query compiler and semantic services** that execute published
+behavior and audience conditions in PostgreSQL.
 
-This phase is backend-only. It creates the reusable query layer needed by later
-report definitions, MCP tools, APIs, and dashboards.
+Report composition, dashboard execution, HTTP and MCP adapters, and staff demo UI
+live in `semantics/reporting.py` and are documented in `docs/semantic-reporting.md`.
+Those layers call the services below; they do not duplicate condition compilation.
 
 ## Goals
 
@@ -20,14 +21,15 @@ report definitions, MCP tools, APIs, and dashboards.
   sanitized errors.
 - Keep the compiler generic; Contact Center names remain configuration.
 
-## Non-goals
+## Out of scope for this layer
 
-- Report and dashboard models.
-- HTTP or MCP tools.
-- Frontend work.
-- Historical audience reconstruction.
-- Arbitrary SQL or user-provided field names outside the condition grammar.
-- Saving calculated results.
+- Defining report types or dashboard layout (see `docs/semantic-reporting.md`).
+- Historical audience reconstruction at period boundaries for semantic reporting.
+- Arbitrary SQL or caller-supplied field names outside the condition grammar.
+- Persisting calculated metric results.
+
+HTTP, MCP, and frontend adapters are implemented elsewhere but depend on this layer
+for compiled behavior and audience filtering.
 
 ## Approaches considered
 
@@ -52,8 +54,8 @@ appropriate for trusted metrics.
 
 ## Query compiler
 
-The compiler produces a Django `Q` predicate plus any safe expression aliases
-needed to read JSON paths. It has two entry points:
+The compiler in `semantics/query_compiler.py` produces a Django `Q` predicate plus
+any safe expression aliases needed to read JSON paths. It has two entry points:
 
 - event conditions support `event`, `distinct_id`, `properties.*`, and `groups.*`;
 - group-profile conditions support `group.*`.
@@ -62,7 +64,8 @@ Using an unsupported path for the target produces a sanitized configuration erro
 This means a published behavior cannot silently apply a current group property to
 historical events, and an audience cannot accidentally query event fields.
 
-Operators retain the existing evaluator semantics:
+Operators retain the existing evaluator semantics documented in
+`docs/semantic-condition-engine.md`:
 
 - equality and membership use strict JSON types;
 - missing properties do not match equality, inequality, membership, or numeric
@@ -88,6 +91,8 @@ group type as its `object_type` and must be either in the same product scope or
 project-wide.
 
 ## Services
+
+Implementation: `semantics/services.py`.
 
 ### Behavior usage
 
@@ -116,6 +121,9 @@ Current state is intentional for this phase. It must not be presented as histori
 period-end entitlement. Historical adoption will later reuse immutable
 `$groupidentify` history with a clearly different state basis.
 
+The reporting runner may call these services directly or apply equivalent compiled
+filters as part of a larger report calculation.
+
 ## Limits and failures
 
 - Existing 366-day query windows remain in force.
@@ -127,15 +135,21 @@ period-end entitlement. Historical adoption will later reuse immutable
 
 ## Verification
 
-Tests will cover every logical operator, strict types, JSON null versus missing,
-nested property paths, scope resolution, unpublished definitions, behavior counts,
-adoption numerator and denominator, current-state labeling, population limits, and
-query-count regressions. The complete suite, lint, and migration-drift checks must
-pass before the phase is complete.
+Tests in `tests/semantics/` cover logical operators, strict types, JSON null versus
+missing, nested property paths, scope resolution, unpublished definitions, behavior
+counts, adoption numerator and denominator, current-state labeling, population
+limits, and query-count regressions. Cross-layer dashboard and MCP tests assert that
+report execution uses the same compiled semantics.
 
-## Implemented boundary
+## Current boundary
 
-The compiler and semantic service now execute behavior usage and current-state
-feature adoption in PostgreSQL. They do not yet reconstruct historical audience
-state, define reports, expose MCP or HTTP tools, save calculated results, or render
-dashboards.
+**Implemented:** condition evaluation in Python (`semantics/conditions.py`);
+compilation to PostgreSQL for published behaviors and current group-profile
+audiences; `query_behavior_usage` and `analyze_feature_adoption`; integration with
+the generic reporting runner and analytics group services for reports that need
+funnels or structured group analysis.
+
+**Deferred:** historical audience and entitlement evaluation for semantic reporting
+(for example period-end profile state for adoption denominators); persisting metric
+results; letting callers supply ad hoc condition JSON at query time instead of
+published definition keys.
