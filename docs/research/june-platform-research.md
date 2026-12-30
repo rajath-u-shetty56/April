@@ -2,6 +2,9 @@
 
 Last reviewed: December 1, 2026
 
+For a per-feature June vs April status table with individual sources and backlog decisions, see
+[june-feature-parity.md](june-feature-parity.md) (updated separately when parity research changes).
+
 ## Why this document exists
 
 This document records what we learned about June while designing April's generic SaaS analytics

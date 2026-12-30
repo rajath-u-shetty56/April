@@ -18,6 +18,7 @@ Start with the smallest relevant set of documents:
 - `docs/metric-reference.md` — implemented metrics, formulas, and edge cases.
 - `docs/semantic-query-service.md` — bounded analytics query behavior.
 - `docs/research/june-platform-research.md` — evidence behind the SaaS reporting direction.
+- `docs/research/june-feature-parity.md` — per-feature June vs April status (research backlog).
 - `docs/customer-onboarding-and-semantic-configuration.md` — how raw events become a configured
   SaaS analytics experience.
 
