@@ -1,0 +1,78 @@
+# Tier 3 — OULAD opt-in stress tests (second domain, triple oracle).
+name: Validation OULAD
+
+on:
+  schedule:
+    - cron: "0 3 * * *"
+  workflow_dispatch:
+    inputs:
+      round_two:
+        description: Run multi-offering replay (APRIL_OULAD_ROUND_TWO)
+        type: boolean
+        default: false
+      learners:
+        description: APRIL_OULAD_LEARNERS (empty = default 24)
+        type: string
+        required: false
+
+concurrency:
+  group: validation-oulad
+  cancel-in-progress: false
+
+jobs:
+  oulad:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: analytics
+          POSTGRES_PASSWORD: analytics
+          POSTGRES_DB: analytics
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U analytics -d analytics"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      DATABASE_URL: postgresql://analytics:analytics@localhost:5432/analytics
+      # Archive SHA-256 documented in docs/research/oulad-stress-test.md
+      OULAD_URL: https://archive.ics.uci.edu/static/public/349/open+university+learning+analytics+dataset.zip
+      OULAD_CACHE_KEY: oulad-uci-349-f2ed1902616c1fe8d2824d872c0b7d2d72be435bf0124d077044fe4be2c6d3e4
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Download OULAD archive
+        run: |
+          mkdir -p "${{ runner.temp }}/oulad"
+          curl --fail --location --retry 3 "$OULAD_URL" \
+            --output "${{ runner.temp }}/oulad/oulad.zip"
+
+      - name: Run OULAD validation
+        env:
+          APRIL_OULAD_ZIP: ${{ runner.temp }}/oulad/oulad.zip
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            if [ -n "${{ github.event.inputs.learners }}" ]; then
+              export APRIL_OULAD_LEARNERS="${{ github.event.inputs.learners }}"
+            fi
+            if [ "${{ github.event.inputs.round_two }}" = "true" ]; then
+              export APRIL_OULAD_ROUND_TWO=1
+            fi
+          fi
+          uv run pytest tests/validation/test_oulad_metrics.py -q -s --tb=short

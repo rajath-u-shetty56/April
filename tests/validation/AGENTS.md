@@ -32,9 +32,13 @@ is enough.
 ## Commands
 
 ```sh
-# Tier 0–1 (default)
+# Tier 0–2 (default; matches CI validation.yml)
 uv run pytest tests/validation/ -q
 
-# OULAD opt-in
+# OULAD opt-in (Tier 3; see validation-oulad.yml for nightly)
 APRIL_OULAD_ZIP=/path/to/oulad.zip uv run pytest tests/validation/test_oulad_metrics.py -q -s
+
+# OULAD multi-offering replay (deep stress)
+APRIL_OULAD_ZIP=/path/to/oulad.zip APRIL_OULAD_ROUND_TWO=1 \
+  uv run pytest tests/validation/test_oulad_metrics.py -q -s -k multiple_offerings
 ```

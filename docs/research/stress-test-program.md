@@ -38,7 +38,7 @@ Related: [oulad-stress-test.md](oulad-stress-test.md), [june-feature-parity.md](
 | --- | --- | --- |
 | **0 — Baseline** | Every `pytest` | Mock dataset shape; bulk ingest slice; generic analytics analysis; MCP tools on ingested mock |
 | **1 — Full mock ingest** | Every `pytest` (DB) | Entire synthetic dataset through public HTTP ingestion + analysis assertions |
-| **2 — Semantic (HappyFox)** | Every `pytest` (planned) | Contact Center seeds + full mock ingest + selected semantic reports vs golden expectations |
+| **2 — Semantic (HappyFox)** | Every `pytest` | Contact Center seeds + full mock ingest; `pm_overview` HTTP/MCP parity + KPI event oracle |
 | **3 — OULAD (education)** | Opt-in (`APRIL_OULAD_ZIP`) | Second domain, semantic dashboard, filters, replay, timestamp edge cases |
 | **4 — New archetypes** | Opt-in per dataset | Marketplace, low-cadence B2B, etc., each with own doc section and env gate |
 
@@ -66,7 +66,7 @@ See [oulad-stress-test.md](oulad-stress-test.md).
 | ID | Domain | Data source | Group model | Activity cadence | Status |
 | --- | --- | --- | --- | --- | --- |
 | **A0** | Multi-product B2B SaaS | `scripts/mock_analytics_dataset.py` | `account` | Daily / weekly business events | **Tier 0–1 implemented** |
-| **A1** | Contact Center PM | A0 + `seed_contact_center_*` | `account` | Call-centric workflows | **Seeds exist; Tier 2 not in validation yet** |
+| **A1** | Contact Center PM | A0 + `seed_contact_center_*` | `account` | Call-centric workflows | **Tier 2** — `test_semantic_contact_center_mock.py` |
 | **A2** | Higher ed / VLE | OULAD (UCI zip) | `course_offering`, `enrollment` | Learner-day clicks | **Tier 3 implemented** |
 | **A3** | Two-sided marketplace | TBD public or synthetic | `buyer`, `seller`, `listing`? | Sparse + burst | Planned |
 | **A4** | Low-frequency enterprise | TBD synthetic | `account` | Monthly logins | Planned |
@@ -91,7 +91,7 @@ actually assert** in validation today vs planned.
 | `activation` / `funnel` | — | OULAD |
 | `feature_adoption` / `feature_audit` | — | OULAD |
 | MCP parity with HTTP | `test_analytics_mcp` (generic tools) | OULAD filtered dashboards |
-| Contact Center `pm_overview` | — | **Planned Tier 2** |
+| Contact Center `pm_overview` | — | Tier 2 (`test_semantic_contact_center_mock.py`) |
 
 ---
 
@@ -104,6 +104,8 @@ actually assert** in validation today vs planned.
 | `test_mock_ingestion_integration.py` | 1 | HTTP ingest slice + `analyze_project` |
 | `test_mock_analysis.py` | 0–1 | Generic analytics oracle via `assert_expected_results` |
 | `test_analytics_mcp.py` | 1 | Full mock ingest + MCP tool smoke |
+| `test_semantic_contact_center_mock.py` | 2 | Full mock ingest + CC seeds; HTTP/MCP; KPI oracle |
+| `conftest.py` | — | Shared `ingested_mock_dataset` fixture |
 | `test_posthog_mock_dataset.py` | — | PostHog export script (parity tooling, not April runtime) |
 | `test_oulad_metrics.py` | 3 | OULAD + semantics + HTTP/MCP triple oracle |
 
@@ -116,23 +118,35 @@ Maintainer notes: [tests/validation/AGENTS.md](../../tests/validation/AGENTS.md)
 ### Phase 1 — Baseline gate (current)
 
 - [x] Document this program (this file) and validation AGENTS guide.
-- [x] Confirm Tier 0–1 green in CI/local `pytest tests/validation/`.
-- [ ] Record baseline command in team habit; optional CI job running validation only.
+- [x] Confirm Tier 0–2 green in local `pytest tests/validation/` (45 passed, 2 skipped OULAD).
+- [x] CI: `.github/workflows/validation.yml` on pull requests and `main` (Postgres + full validation suite).
 
 ### Phase 2 — HappyFox semantic golden path
 
-- [ ] Add `test_semantic_contact_center_dashboard.py` (or extend integration test):
-  - Ingest full mock dataset via HTTP.
-  - Run `seed_contact_center_semantics` + `seed_contact_center_reporting` for test project.
-  - Execute `pm_overview` for fixed window; compare to committed golden JSON **or** inline oracle
-    (prefer oracle derived from dataset generator to avoid drift).
-  - Assert HTTP dashboard results == MCP `run_semantic_dashboard` (same filters and period).
-- [ ] Document report keys and window in this file under archetype **A1**.
+- [x] `tests/validation/test_semantic_contact_center_mock.py`:
+  - Full mock ingest via HTTP (`conftest.ingested_mock_dataset`).
+  - `seed_contact_center_reporting` (includes semantics seed).
+  - Async test + `sync_to_async` for HTTP so MCP shares the pytest DB transaction.
+  - Window `2026-07-05T00:00:00Z` → `2026-09-15T00:00:00Z` on `pm_overview`.
+  - HTTP dashboard == MCP `run_semantic_dashboard`.
+  - KPI oracle: `total_calls` and `active_accounts` vs raw `call_initiated` / distinct `groups.account`.
+- [ ] Extend oracle to additional reports (adoption, funnel) or golden subset as needed.
 
 ### Phase 3 — Expand OULAD optional CI
 
-- [ ] Document recommended sample sizes for PR vs nightly (`APRIL_OULAD_LEARNERS`, round-two flag).
-- [ ] Optional: nightly workflow with cached OULAD zip (secrets/storage policy TBD).
+- [x] Document recommended sample sizes for PR vs nightly (`APRIL_OULAD_LEARNERS`, round-two flag)
+  in [oulad-stress-test.md](oulad-stress-test.md#ci-and-local-tiers).
+- [x] Nightly + manual workflow: `.github/workflows/validation-oulad.yml` (downloads public UCI zip;
+  no secrets).
+
+#### When to run which tier
+
+| Context | Command / workflow | OULAD | Sample |
+| --- | --- | --- | --- |
+| Every PR / `main` push | `validation.yml` | Skipped (2 tests) | Full mock ingest in Tier 2 (~6 min) |
+| Local smoke | `APRIL_OULAD_ZIP=… pytest tests/validation/test_oulad_metrics.py` | Yes | Default `APRIL_OULAD_LEARNERS=24` |
+| Nightly CI | `validation-oulad.yml` schedule | Yes | 24 learners; round-two off |
+| Deep OULAD | `workflow_dispatch` with **round_two** or local `APRIL_OULAD_ROUND_TWO=1` | Yes | Multi-offering replay (~300 enrollments) |
 
 ### Phase 4 — New archetype (pick one)
 

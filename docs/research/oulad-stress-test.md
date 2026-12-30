@@ -7,6 +7,18 @@ released under CC BY 4.0 by Jakub Kuzilek, Martin Hlosta, and Zdenek Zdrahal.
 Source coverage and table definitions are described in the
 [published data descriptor](https://pmc.ncbi.nlm.nih.gov/articles/PMC5704676/).
 
+## CI and local tiers
+
+| Tier | Where | `APRIL_OULAD_LEARNERS` | `APRIL_OULAD_ROUND_TWO` | Runtime (indicative) |
+| --- | --- | --- | --- | --- |
+| **PR / main** | `.github/workflows/validation.yml` only | — (OULAD not run) | — | ~6 min mock validation |
+| **Nightly** | `.github/workflows/validation-oulad.yml` | `24` (default) | off | ~2–3 min ingest + reports |
+| **Local smoke** | Your machine | `24` | off | Same as nightly |
+| **Deep stress** | Manual workflow dispatch or local | default or raise | `1` | Multi-offering replay; see Round two below |
+
+Pull requests do **not** download OULAD. Use nightly or a local run before large semantic or
+reporting changes that affect education mappings or cross-offering identity.
+
 ## Run
 
 Use the repository’s local PostgreSQL test setup. Download and keep the archive
