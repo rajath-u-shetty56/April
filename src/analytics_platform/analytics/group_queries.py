@@ -4,7 +4,7 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from statistics import median
 from uuid import UUID
 
@@ -384,6 +384,7 @@ def analyze_group_funnel(
     steps: Sequence[Mapping[str, object]],
     correlation: Mapping[str, object] | None = None,
     group_filters: Sequence[Mapping[str, object]] = (),
+    conversion_window: timedelta | None = None,
 ):
     requested_group_type = _group_type(group_type) if group_type is not None else None
     if state_basis is not None:
@@ -491,30 +492,43 @@ def analyze_group_funnel(
     for cohort_key, events in cohort_events.items():
         next_step = 0
         previous_occurrence = None
-        for step_index, _timestamp, _event_uuid in sorted(events, key=lambda row: (row[1], row[2])):
-            occurrence = (_timestamp, _event_uuid)
-            if step_index == next_step and (
-                previous_occurrence is None or occurrence > previous_occurrence
+        for step_index, timestamp, event_uuid in sorted(events, key=lambda row: (row[1], row[2])):
+            occurrence = (timestamp, event_uuid)
+            if step_index != next_step or (
+                previous_occurrence is not None and occurrence <= previous_occurrence
             ):
-                next_step += 1
-                previous_occurrence = occurrence
-                if next_step == len(rules):
-                    break
+                continue
+            if (
+                conversion_window is not None
+                and previous_occurrence is not None
+                and timestamp - previous_occurrence[0] > conversion_window
+            ):
+                continue
+            next_step += 1
+            previous_occurrence = occurrence
+            if next_step == len(rules):
+                break
         for step_index in range(next_step):
             reached_by_step[step_index].append(cohort_key)
     reached_by_step = [sorted(cohorts) for cohorts in reached_by_step]
     started = len(reached_by_step[0])
     step_results = []
-    for rule, cohorts in zip(rules, reached_by_step, strict=True):
-        step_results.append(
-            {
-                **rule.to_dict(),
-                "cohort_count": len(cohorts),
-                "conversion_rate_from_start": (
-                    round(len(cohorts) * 100 / started, 2) if started else 0.0
-                ),
-            }
-        )
+    previous_count = started
+    for step_index, (rule, cohorts) in enumerate(zip(rules, reached_by_step, strict=True)):
+        cohort_count = len(cohorts)
+        step_payload = {
+            **rule.to_dict(),
+            "cohort_count": cohort_count,
+            "conversion_rate_from_start": (
+                round(cohort_count * 100 / started, 2) if started else 0.0
+            ),
+        }
+        if step_index > 0:
+            step_payload["conversion_rate_from_previous"] = (
+                round(cohort_count * 100 / previous_count, 2) if previous_count else 0.0
+            )
+        step_results.append(step_payload)
+        previous_count = cohort_count
     completed = len(reached_by_step[-1])
     correlation_metadata = {"kind": correlation_kind}
     if correlation_kind == "group_key":
@@ -533,6 +547,11 @@ def analyze_group_funnel(
         "started_cohort_count": started,
         "completed_cohort_count": completed,
         "completion_rate": round(completed * 100 / started, 2) if started else 0.0,
+        **(
+            {"conversion_window_days": int(conversion_window / timedelta(days=1))}
+            if conversion_window is not None
+            else {}
+        ),
         "steps": step_results,
     }
 

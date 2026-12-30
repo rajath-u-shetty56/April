@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.utils import timezone
 
 from analytics_platform.common.property_observations import observe_properties
 from analytics_platform.group_analytics.models import GroupProfile, GroupPropertyDefinition
@@ -29,14 +30,24 @@ def touch_event_groups(*, project, groups, occurred_at):
 
 
 @transaction.atomic
-def identify_group(*, project, group_type, group_key, properties):
+def identify_group(*, project, group_type, group_key, properties, occurred_at=None):
+    occurred_at = occurred_at or timezone.now()
     profile = _locked_profile(
         project=project,
         group_type=group_type,
         group_key=group_key,
     )
-    profile.properties = {**profile.properties, **properties}
-    profile.save(update_fields=("properties", "updated_at"))
+    updated_properties = dict(profile.properties)
+    timestamps = dict(profile.property_timestamps)
+    for key, value in properties.items():
+        previous = timestamps.get(key)
+        if previous is not None and occurred_at.isoformat() < previous:
+            continue
+        updated_properties[key] = value
+        timestamps[key] = occurred_at.isoformat()
+    profile.properties = updated_properties
+    profile.property_timestamps = timestamps
+    profile.save(update_fields=("properties", "property_timestamps", "updated_at"))
     return profile
 
 

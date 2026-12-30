@@ -98,7 +98,9 @@ Its top-level `$group_set` keys update the observational group property catalog.
 The two concepts are deliberately separate:
 
 - `groups` on a business event associates that one event with a group.
-- `$groupidentify` updates the group's current descriptive profile.
+- `$groupidentify` updates the group's current descriptive profile. Each property
+  keeps the value from the identify event with the latest `timestamp`; older
+  identifies do not overwrite newer values for the same property.
 
 Identifying a group later never adds it to older events that arrived without a
 group. Current profile properties are not a historical snapshot. If a plan change

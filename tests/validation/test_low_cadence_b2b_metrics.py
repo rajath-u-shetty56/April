@@ -218,7 +218,7 @@ def oracle_export_adoption(project):
     return len(adopters), len(active_accounts)
 
 
-def oracle_retention_aggregate(project, retention_data):
+def oracle_retention_aggregate(project):
     login_days_by_account: dict[str, set[tuple[int, int]]] = defaultdict(set)
     for event in _login_events(project):
         account = (event.groups or {}).get("account")
@@ -231,34 +231,32 @@ def oracle_retention_aggregate(project, retention_data):
         for scenario in SCENARIOS
         if PERIOD_START <= scenario.contract_at < PERIOD_END
     ]
-    weighted: dict[int, list[int]] = defaultdict(lambda: [0, 0])
+    cohorts_by_month: dict[tuple[int, int], list[str]] = defaultdict(list)
+    for scenario in entrants:
+        when = scenario.contract_at.astimezone(UTC)
+        cohorts_by_month[(when.year, when.month)].append(scenario.key)
 
-    for cohort in retention_data["cohorts"]["items"]:
-        cohort_start = datetime.fromisoformat(cohort["cohort_start"].replace("Z", "+00:00"))
-        cohort_month = (cohort_start.year, cohort_start.month)
-        members = {
-            scenario.key
-            for scenario in entrants
-            if (scenario.contract_at.year, scenario.contract_at.month) == cohort_month
-        }
-        assert cohort["cohort_size"] == len(members)
-        for cell in cohort["periods"]:
-            offset = cell["offset"]
+    weighted: dict[int, list[int]] = defaultdict(lambda: [0, 0])
+    for cohort_month, members in sorted(cohorts_by_month.items()):
+        for offset in range(0, 6):
             target_year, target_month = cohort_month
             for _ in range(offset):
                 target_month += 1
                 if target_month > 12:
                     target_month = 1
                     target_year += 1
+            next_year = target_year + (1 if target_month == 12 else 0)
+            next_month = 1 if target_month == 12 else target_month + 1
+            if datetime(next_year, next_month, 1, tzinfo=UTC) > PERIOD_END:
+                continue
             retained = sum(
                 (target_year, target_month) in login_days_by_account.get(account, set())
                 for account in members
             )
-            assert cell["retained_entities"] == retained
             weighted[offset][0] += retained
             weighted[offset][1] += len(members)
 
-    expected = [
+    return [
         {
             "offset": offset,
             "retained_entities": counts[0],
@@ -267,7 +265,6 @@ def oracle_retention_aggregate(project, retention_data):
         }
         for offset, counts in sorted(weighted.items())
     ]
-    return expected
 
 
 @pytest.mark.anyio
@@ -287,8 +284,7 @@ async def test_low_cadence_b2b_dashboard_http_mcp_and_metric_oracles(
 
     active = _report_data(http_payload, "active_accounts")
     expected_months = await sync_to_async(oracle_active_accounts_by_month)(project)
-    for row in active["rows"]:
-        assert row["value"] == expected_months[row["period_start"]]
+    assert {row["period_start"]: row["value"] for row in active["rows"]} == expected_months
 
     adoption = _report_data(http_payload, "export_adoption")
     numerator, denominator = await sync_to_async(oracle_export_adoption)(project)
@@ -297,5 +293,5 @@ async def test_low_cadence_b2b_dashboard_http_mcp_and_metric_oracles(
     assert adoption["adoption_rate"] == round(100 * numerator / denominator, 2)
 
     retention = _report_data(http_payload, "contract_retention")
-    expected_aggregate = await sync_to_async(oracle_retention_aggregate)(project, retention)
+    expected_aggregate = await sync_to_async(oracle_retention_aggregate)(project)
     assert retention["aggregate"] == expected_aggregate

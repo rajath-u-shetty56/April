@@ -90,7 +90,8 @@ needed. Controlled deletions remain possible, without database triggers.
 
 B-tree indexes cover `(project, timestamp)`, `(project, event, timestamp)`, and
 `(project, distinct_id, timestamp)`. The `(project, uuid)` constraint supports retry
-lookup. Arbitrary JSON properties have no indexes.
+lookup. PostgreSQL deployments also add a GIN index on `groups` for group-key
+filters. Arbitrary JSON property paths still have no indexes.
 
 ## GroupProfile
 
@@ -232,7 +233,7 @@ See the command list under `DashboardDefinition` for Contact Center and PM templ
 
 ## Not implemented
 
-No persisted person, person identity mapping, group-membership graph, historical
+No persisted user or person profile, person identity mapping, group-membership graph, historical
 group-property table, rejected-payload, metric-result, or MCP models are present.
 Historical semantic audiences, definition versioning, and approval history are
 also deferred. Reports and dashboards persist definitions only, never calculated

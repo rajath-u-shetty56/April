@@ -87,6 +87,7 @@ def persist_event(credential, value, received_at):
                 group_type=group_type,
                 group_key=group_key,
                 properties=group_properties,
+                occurred_at=value.get("timestamp", received_at),
             )
         else:
             touch_event_groups(

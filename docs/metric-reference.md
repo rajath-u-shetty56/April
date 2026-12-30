@@ -30,7 +30,7 @@ see [June research](research/june-platform-research.md). For configuration and t
 | Report | Calculation | Time and edge cases |
 | --- | --- | --- |
 | KPI (`kpi`) | Count qualifying event occurrences, distinct actors, or distinct group keys, depending on the configured metric. There is no population denominator. | Returns zero for an empty count. Compares with the immediately preceding equal-duration window. Absolute change is current minus previous. Percentage change is 100 × change ÷ previous, or null when previous is zero. |
-| Active users or groups (`trend`) | Count distinct qualifying actors or group keys in each UTC calendar bucket. The same entity can count once in each bucket. An event-volume trend counts occurrences instead. | Day, week, or month. The default mode emits buckets with matching events. A partial bucket includes only events inside the selected range. |
+| Active users or groups (`trend`) | Count distinct qualifying actors or group keys in each UTC calendar bucket. The same entity can count once in each bucket. An event-volume trend counts occurrences instead. | Day, week, or month. Every bucket in the selected range is emitted, including zeros. Partial buckets include only events inside the selected range. |
 | New users or groups (`trend`, `cohort_mode: first_seen`) | Find each entity’s earliest matching event in available history, applying the report’s scope. Count the entity once if that event falls inside the selected range. | Uses the same day, week, or month buckets and fills empty buckets with zero. Earlier ingested history can change the first-seen date. Choosing a different behavior changes what being new means. |
 | Group ranking (`ranking`) | Count qualifying events or distinct actors per group and rank by the configured direction. | Only groups with matching activity appear. Group key breaks ties. The result list is bounded. |
 
@@ -83,9 +83,12 @@ can have partial follow-up. Milestones can occur in any order. Empty denominator
 
 **Funnels (`funnel`).** Count distinct correlation keys that reach each configured step in order.
 The key can be a group, actor, or supported event property. Each step requires a distinct later
-occurrence, with timestamp and UUID ordering occurrences. The denominator is the set that reached
-the first step. Each step returns conversion from the start, and overall conversion uses the final
-step as its numerator. The empty starter cohort yields 0%. The report window bounds all steps.
+occurrence, with timestamp and UUID ordering occurrences. Optional `conversion_window_days`
+limits elapsed time between consecutive steps; omitted means no inter-step limit inside the report
+window. The denominator is the set that reached the first step. Each step returns conversion from
+the start; steps after the first also return `conversion_rate_from_previous`. Overall completion
+uses the final step as its numerator. The empty starter cohort yields 0%. The report window bounds
+all steps.
 Explicit group filters can use supported state bases, and dashboard profile filters use current
 state. See [the funnel service](../src/analytics_platform/analytics/group_queries.py).
 
@@ -134,22 +137,26 @@ Remaining groups are steady. Newly active here means active compared with the ba
 
 **Slipping away (`slipping_away`).** Count current-profile eligible groups with at least the
 configured minimum qualifying events before the inactivity cutoff and zero qualifying events at or
-after it. Search only the selected report window. The cutoff is the report end minus configured
+after it. Prior activity is evaluated across ingested history before the cutoff (not only the
+selected window). The cutoff is the report end minus configured
 inactivity days. Each result exposes its last qualifying occurrence, elapsed whole days, and
 prior and recent counts. An account with no observed prior use does not qualify. This is a
 behavioral risk signal. Subscription cancellation requires authoritative lifecycle data.
 
 **Seat utilization (`seat_utilization`).** For each eligible group, count distinct active actors
 for the configured behavior and divide by the licensed seat count from the current profile.
-Roll up by adding active seats and licensed seats across groups before dividing. Counts can exceed
-the license, so utilization can exceed 100%. Unused seats are floored at zero. Missing, boolean,
+Roll up licensed and active seats across groups before dividing for the headline utilization rate.
+Unused seats in the summary sum each group’s nonnegative `licensed − active` gap. Counts can exceed
+the license on a single account, so utilization can exceed 100%. Per-account unused seats are
+floored at zero. Missing, boolean,
 negative, or nonnumeric license values are excluded and counted as missing. Nonnegative numeric
 values are converted to integers. A zero license count yields 0% with the current contract.
 
 **Account health (`get_account_health`).** Composes usage, feature, activation, engagement,
-comparison, and inactivity evidence from the configured dashboard. Slipping-away evidence takes
-precedence over declined or became-inactive comparison signals. Those comparison signals yield
-needs attention. The default status is healthy when neither signal is present. A recent activity
+comparison, and inactivity evidence from the configured dashboard. Accounts outside the configured
+engagement audience are `not_eligible`. Slipping-away evidence takes precedence over declined or
+became-inactive comparison signals (needs attention). Engagement with no observed core usage in the
+period is `dormant`. Otherwise the status is healthy. A recent activity
 list is separate from the selected-period calculations. Treat the classification as a description
 of observed behavior, with no subscription or causality inference.
 

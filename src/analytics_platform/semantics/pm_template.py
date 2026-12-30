@@ -2,6 +2,7 @@
 
 from typing import Annotated, Literal
 
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
@@ -11,6 +12,15 @@ from analytics_platform.semantics.models import (
     ReportDefinition,
     ReportType,
     SemanticDefinitionStatus,
+)
+from analytics_platform.semantics.publish_validation import (
+    validate_dashboard_references,
+    validate_report_references,
+)
+from analytics_platform.semantics.reporting_contracts import (
+    ReportConfigurationError,
+    validate_dashboard_layout,
+    validate_report_configuration,
 )
 from analytics_platform.semantics.services import (
     resolve_audience,
@@ -197,16 +207,38 @@ def prepare_pm_dashboard(project, template: PMTemplate):
             "sections": list(sections.values()),
         },
     }
-    for model, definition in (
-        *((ReportDefinition, report) for report in reports),
-        (DashboardDefinition, dashboard),
-    ):
-        model(
+    preview_report_keys = {report["key"] for report in reports}
+    for report in reports:
+        validate_report_configuration(report["report_type"], report["configuration"])
+        validate_report_references(
+            project,
+            product_key=product,
+            report_type=report["report_type"],
+            configuration=report["configuration"],
+        )
+        ReportDefinition(
             project=project,
             product_key=product,
             status=SemanticDefinitionStatus.PUBLISHED,
-            **definition,
+            **report,
         ).full_clean(validate_unique=False, validate_constraints=False)
+    try:
+        validate_dashboard_layout(dashboard["layout"])
+        validate_dashboard_references(
+            project,
+            product_key=product,
+            layout=dashboard["layout"],
+            extra_report_keys=preview_report_keys,
+        )
+        instance = DashboardDefinition(
+            project=project,
+            product_key=product,
+            status=SemanticDefinitionStatus.PUBLISHED,
+            **dashboard,
+        )
+        instance.clean_fields()
+    except ReportConfigurationError as error:
+        raise ValidationError({"layout": str(error)}) from error
     return {"dashboard": dashboard, "reports": reports, "omitted": omitted}
 
 

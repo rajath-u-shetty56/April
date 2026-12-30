@@ -6,9 +6,8 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import connection, connections, transaction
+from django.db import connections, transaction
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -38,6 +37,10 @@ from analytics_platform.analytics.query_catalog import (
     discover_analytics_catalog as discover_analytics_catalog_service,
 )
 from analytics_platform.catalog.models import Project
+from analytics_platform.common.analytics_execution import (
+    enforce_analytics_response_size,
+    set_analytics_statement_timeout,
+)
 from analytics_platform.mcp_adapter.schemas import (
     AccountHealthOutput,
     ActivityRuleInput,
@@ -66,7 +69,10 @@ from analytics_platform.semantics.reporting import (
 )
 from analytics_platform.semantics.reporting import execute_dashboard as execute_dashboard_service
 from analytics_platform.semantics.reporting import execute_report as execute_report_service
+from analytics_platform.semantics.reporting import resolve_dashboard_filters
 from analytics_platform.semantics.reporting_contracts import MAX_DASHBOARD_PROFILE_FILTERS
+
+_set_analytics_statement_timeout = set_analytics_statement_timeout
 
 logger = logging.getLogger("analytics.mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -125,31 +131,13 @@ def _plain(value: Any):
     return value
 
 
-def _set_analytics_statement_timeout() -> None:
-    """Set the timeout for this transaction only; called from analytics MCP execution."""
-    if connection.vendor != "postgresql":
-        return
-    if connection.get_autocommit():
-        raise RuntimeError("analytics statement timeout requires an active transaction")
-    timeout = settings.ANALYTICS_QUERY_TIMEOUT_MS
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT set_config('statement_timeout', %s, true)",
-            [f"{timeout}ms"],
-        )
-
-
 def _execute[ResultT](operation: Callable[[Project], ResultT], project_id: UUID) -> ResultT:
     try:
         with transaction.atomic():
             _set_analytics_statement_timeout()
             result = operation(_project(project_id))
             if isinstance(result, BaseModel):
-                result_size = len(result.model_dump_json().encode("utf-8"))
-                if result_size > settings.ANALYTICS_MAX_RESPONSE_BYTES:
-                    raise AnalyticsInputError(
-                        "Analytics result exceeds the configured response size; narrow the query"
-                    )
+                enforce_analytics_response_size(result.model_dump(mode="json"))
             return result
     except (AnalyticsInputError, ValidationError) as exc:
         raise ToolError(str(exc)) from exc
@@ -264,26 +252,46 @@ def create_server(project_id: UUID) -> MCPServer:
         start: str,
         end: str,
         limit: int = 50,
+        dashboard_key: str | None = None,
+        profile_filters: Annotated[
+            dict[str, str], Field(max_length=MAX_DASHBOARD_PROFILE_FILTERS)
+        ] | None = None,
     ) -> SemanticReportResultOutput:
         """Execute one published semantic report for an explicit half-open time window.
 
         Use this when a focused trusted metric is sufficient and running the complete dashboard
         would return unnecessary evidence. The result includes deterministic presentation hints
         and follow-up questions; explain the evidence without redefining the metric.
+        Optional ``profile_filters`` require the same ``dashboard_key`` used by the UI so filter
+        fields are validated against that dashboard layout.
         """
         period = _period(start, end)
-        return _execute(
-            lambda project: SemanticReportResultOutput.model_validate(
+        if profile_filters and not dashboard_key:
+            raise ToolError("dashboard_key is required when profile_filters are supplied")
+
+        def run(project: Project) -> SemanticReportResultOutput:
+            group_scope = None
+            validated_filters = {}
+            if profile_filters:
+                group_scope, validated_filters = resolve_dashboard_filters(
+                    project,
+                    product_key=product_key,
+                    dashboard_key=dashboard_key,
+                    profile_filters=profile_filters,
+                )
+            return SemanticReportResultOutput.model_validate(
                 execute_report_service(
                     project,
                     product_key=product_key,
                     report_key=report_key,
                     period=period,
                     limit=limit,
+                    group_scope=group_scope,
+                    profile_filters=validated_filters or None,
                 )
-            ),
-            project_id,
-        )
+            )
+
+        return _execute(run, project_id)
 
     @server.tool(annotations=READ_ONLY, structured_output=True)
     def get_account_health(

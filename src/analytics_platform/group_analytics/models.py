@@ -21,6 +21,7 @@ class GroupProfile(UUIDTimeStampedModel):
     group_type = models.CharField(max_length=GROUP_TYPE_MAX_LENGTH)
     group_key = models.CharField(max_length=GROUP_KEY_MAX_LENGTH)
     properties = models.JSONField(default=dict)
+    property_timestamps = models.JSONField(default=dict)
     last_seen_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:

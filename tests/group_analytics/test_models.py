@@ -45,18 +45,39 @@ def test_identify_merges_current_properties(project):
         group_type="account",
         group_key="acme",
         properties={"name": "Acme", "plan": "trial"},
+        occurred_at=datetime(2026, 1, 1, tzinfo=UTC),
     )
     identify_group(
         project=project,
         group_type="account",
         group_key="acme",
         properties={"plan": "enterprise"},
+        occurred_at=datetime(2026, 1, 2, tzinfo=UTC),
     )
 
     assert project.group_profiles.get().properties == {
         "name": "Acme",
         "plan": "enterprise",
     }
+
+
+def test_identify_ignores_older_property_updates(project):
+    identify_group(
+        project=project,
+        group_type="account",
+        group_key="acme",
+        properties={"plan": "enterprise"},
+        occurred_at=datetime(2026, 1, 10, tzinfo=UTC),
+    )
+    identify_group(
+        project=project,
+        group_type="account",
+        group_key="acme",
+        properties={"plan": "trial"},
+        occurred_at=datetime(2026, 1, 5, tzinfo=UTC),
+    )
+
+    assert project.group_profiles.get().properties == {"plan": "enterprise"}
 
 
 def test_touch_acquires_multiple_group_locks_in_stable_order(project, monkeypatch):

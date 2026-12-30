@@ -86,10 +86,13 @@ available Helpdesk staff limit is not a confirmed Contact Center seat entitlemen
 
 `discover_semantic_reporting` lists published reports, their configurations, and dashboards,
 optionally for one product. `run_semantic_dashboard` executes the same `execute_dashboard()`
-service used by the HTTP endpoint. `run_semantic_report` executes one focused trusted report,
-while `get_account_health` returns the same account-level evidence and deterministic health
-classification shown by the UI. The MCP therefore uses the same calculations as the dashboard
-instead of maintaining a parallel analytics implementation.
+service used by the HTTP endpoint. `run_semantic_report` executes one focused trusted report and
+accepts the same optional `dashboard_key` plus `profile_filters` pair as the dashboard runner when
+you need dashboard-scoped group filters on a single report. `get_account_health` returns the same
+account-level evidence and deterministic health classification shown by the UI. The MCP therefore
+uses the same calculations as the dashboard instead of maintaining a parallel analytics
+implementation. Analytics MCP tools and the semantic reporting HTTP APIs apply a configured
+statement timeout and response-size bound through the shared analytics execution helpers.
 
 The internal dashboard supports date presets and current-profile filters configured by the
 dashboard definition. Contact Center currently exposes customer segment, plan, and entitlement

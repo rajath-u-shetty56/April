@@ -8,6 +8,10 @@ from analytics_platform.semantics.conditions import (
     condition_paths,
     condition_predicates,
 )
+from analytics_platform.semantics.publish_validation import (
+    validate_dashboard_references,
+    validate_report_references,
+)
 from analytics_platform.semantics.reporting_contracts import (
     ReportConfigurationError,
     validate_dashboard_layout,
@@ -194,6 +198,12 @@ class ReportDefinition(UUIDTimeStampedModel):
         if self.status == SemanticDefinitionStatus.PUBLISHED:
             try:
                 validate_report_configuration(self.report_type, self.configuration)
+                validate_report_references(
+                    self.project,
+                    product_key=self.product_key,
+                    report_type=self.report_type,
+                    configuration=self.configuration,
+                )
             except ReportConfigurationError as error:
                 raise ValidationError({"configuration": str(error)}) from error
 
@@ -233,6 +243,12 @@ class DashboardDefinition(UUIDTimeStampedModel):
         if self.status == SemanticDefinitionStatus.PUBLISHED:
             try:
                 validate_dashboard_layout(self.layout)
+                if self.product_key:
+                    validate_dashboard_references(
+                        self.project,
+                        product_key=self.product_key,
+                        layout=self.layout,
+                    )
             except ReportConfigurationError as error:
                 raise ValidationError({"layout": str(error)}) from error
 

@@ -198,6 +198,9 @@ def validate_report_configuration(report_type: str, config: object) -> None:
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise ReportConfigurationError(f"Funnel step {index} must be an object.")
+        if step.get("behavior_key"):
+            _nonblank(step["behavior_key"], f"steps[{index}].behavior_key")
+            continue
         for field in ("label", "event", "product"):
             _nonblank(step.get(field), f"steps[{index}].{field}")
     correlation = config.get("correlation")
@@ -209,6 +212,12 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         raise ReportConfigurationError("Funnel correlation is required.")
     if correlation["kind"] == "property":
         _nonblank(correlation.get("property_name"), "correlation.property_name")
+    if "conversion_window_days" in config:
+        _positive_integer(config["conversion_window_days"], "conversion_window_days")
+        if config["conversion_window_days"] > 366:
+            raise ReportConfigurationError(
+                "conversion_window_days must be at most 366."
+            )
 
 
 def validate_dashboard_profile_filters(filters: object) -> dict[str, str]:

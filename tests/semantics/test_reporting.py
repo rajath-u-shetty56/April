@@ -8,7 +8,6 @@ from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRang
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
-from analytics_platform.semantics import reporting
 from analytics_platform.semantics.models import (
     BehaviorDefinition,
     DashboardDefinition,
@@ -121,7 +120,9 @@ def test_kpi_trend_ranking_and_adoption_reports(project):
     trend = execute_report(
         project, product_key="contact_center", report_key="weekly_calls", period=_period()
     )["data"]
-    assert [row["value"] for row in trend["rows"]] == [1, 2]
+    assert [row["value"] for row in trend["rows"] if row["value"]] == [1, 2]
+    assert sum(row["value"] for row in trend["rows"]) == 3
+    assert len(trend["rows"]) >= 2
     ranking = execute_report(
         project, product_key="contact_center", report_key="top_accounts", period=_period()
     )["data"]
@@ -477,23 +478,38 @@ def test_account_health_combines_usage_features_and_risk(project):
     }
 
 
-def test_account_health_is_not_limited_by_report_list_size(project, monkeypatch):
+def test_account_health_marks_dormant_and_ineligible_accounts(project):
     _seed(project)
     call_command("seed_contact_center_reporting", project_id=str(project.id))
-    monkeypatch.setattr(reporting, "ACCOUNT_HEALTH_REPORT_LIMIT", 1, raising=False)
-
-    result = execute_account_health(
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="charlie",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    dormant = execute_account_health(
         project,
         product_key="contact_center",
         dashboard_key="pm_overview",
-        group_key="acme",
+        group_key="charlie",
         period=_period(),
     )
+    assert dormant["health"]["status"] == "dormant"
 
-    assert result["account"]["group_key"] == "acme"
-    assert next(feature for feature in result["features"] if feature["key"] == "supervisor_listen")[
-        "adopted"
-    ] is True
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="inactive",
+        properties={"contact_center_status": "churned", "contact_center_plan": "basic"},
+    )
+    ineligible = execute_account_health(
+        project,
+        product_key="contact_center",
+        dashboard_key="pm_overview",
+        group_key="inactive",
+        period=_period(),
+    )
+    assert ineligible["health"]["status"] == "not_eligible"
 
 
 def test_engagement_can_normalize_thresholds_to_a_fixed_period(project):

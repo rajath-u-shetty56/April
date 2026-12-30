@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.catalog.models import Project
+from analytics_platform.common.analytics_execution import run_bounded_analytics_query
 from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.reporting import (
     execute_account_health,
@@ -35,13 +36,15 @@ class DashboardResultView(APIView):
         query = serializer.validated_data
         try:
             period = TimeRange.create(query["start"], query["end"])
-            result = execute_dashboard(
-                project,
-                product_key=query["product_key"],
-                dashboard_key=dashboard_key,
-                period=period,
-                limit=query["limit"],
-                profile_filters=query["profile_filters"],
+            result = run_bounded_analytics_query(
+                lambda: execute_dashboard(
+                    project,
+                    product_key=query["product_key"],
+                    dashboard_key=dashboard_key,
+                    period=period,
+                    limit=query["limit"],
+                    profile_filters=query["profile_filters"],
+                )
             )
         except AnalyticsInputError as error:
             return Response({"error": str(error)}, status=status.HTTP_400_BAD_REQUEST)

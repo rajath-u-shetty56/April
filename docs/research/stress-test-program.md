@@ -136,7 +136,8 @@ Maintainer notes: [tests/validation/AGENTS.md](../../tests/validation/AGENTS.md)
 - [x] `tests/validation/test_semantic_contact_center_mock.py`:
   - Full mock ingest via HTTP (`conftest.ingested_mock_dataset`).
   - `seed_contact_center_reporting` (includes semantics seed).
-  - Async test + `sync_to_async` for HTTP so MCP shares the pytest DB transaction.
+  - Async Tier 2 test with `django_db(transaction=True)` so ingested data is visible to the MCP
+    connection; HTTP uses `sync_to_async`.
   - Window `2026-07-05T00:00:00Z` → `2026-09-15T00:00:00Z` on `pm_overview`.
   - HTTP dashboard == MCP `run_semantic_dashboard`.
   - KPI oracle: `total_calls` and `active_accounts` vs raw `call_initiated` / distinct `groups.account`.

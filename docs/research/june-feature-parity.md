@@ -99,10 +99,11 @@ Sources: [User retention](https://help.june.so/en/articles/5978485-user-retentio
 [How to improve user retention](https://help.june.so/en/articles/6819735-how-to-improve-user-retention)
 (2022, cohort best practices).
 
-**April status:** **Implemented** — `retention` with `first_seen` and `active_period` modes,
-separate return behavior, user or group entity.
+**April status:** **Partial** — `retention` with `first_seen` and `active_period` modes, separate
+return behavior, and user or group entity. Intervals are **week** and **month** only (no daily
+cadence yet).
 
-**April decision:** None for parity; extend templates and stress tests.
+**April decision:** Add `day` interval if product templates require daily cohorts.
 
 ---
 
@@ -167,8 +168,9 @@ Sources: [Feature audit](https://help.june.so/en/articles/5978280-feature-audit)
 [Feature retention changelog](https://changelog.june.so/changelogs/feature-retention-template) (May
 2021, audit bugfix note).
 
-**April status:** **Implemented** — `feature_audit` with popularity and active-day frequency
-metrics per `docs/metric-reference.md`.
+**April status:** **Partial** — `feature_audit` supports popularity and active-day frequency when
+`feature_population_behavior_key` and `activity_behavior_key` are configured. The Contact Center PM
+seed and demo dashboards ship adoption-only audits until those keys are added to the template.
 
 ---
 
@@ -250,9 +252,10 @@ Sources: [Slipping-away companies](https://help.june.so/en/articles/5982956-slip
 (may 404); [How June uses June](https://www.june.so/blog/how-june-uses-june) (weekly outreach);
 SaaSTracker feature list.
 
-**April status:** **Implemented** — `slipping_away` at group scope; user scope via same report with
-user-level behaviors and audiences. Eligibility uses **current** group profile unless historical
-basis is added platform-wide.
+**April status:** **Implemented** — `slipping_away` at **group** scope with current-profile
+audiences. There are no user profiles yet, so June-style user slipping-away requires a future user
+profile model or distinct-id audiences with documented limits. Eligibility uses **current** group
+profile unless historical basis is added platform-wide.
 
 ---
 
