@@ -1,6 +1,7 @@
 # Script guidance
 
-Scripts provide reproducible setup, mock ingestion, verification, and external comparison data.
+Repository entry: `AGENTS.md` and `docs/README.md` (mock data and validation tests). Scripts provide
+reproducible setup, mock ingestion, verification, and external comparison data.
 
 - Keep fixtures deterministic: fixed seeds, explicit time ranges, stable account and actor keys.
 - Treat generated data as realistic B2B SaaS behavior, not as a hidden dependency of production code.

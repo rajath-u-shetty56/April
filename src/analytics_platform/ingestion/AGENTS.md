@@ -1,6 +1,7 @@
 # Ingestion guidance
 
-Read `docs/event-contract.md` and the ingestion sections of `docs/architecture.md` before editing.
+Repository entry: `AGENTS.md` and `docs/README.md`. Read `docs/event-contract.md` and the ingestion
+sections of `docs/architecture.md` before editing.
 
 - Keep `/capture/` and `/bulk/` as thin adapters over the same ingestion service.
 - Authenticate the credential before accepting data; the credential determines the project.

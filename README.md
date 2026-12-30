@@ -43,7 +43,7 @@ src/analytics_platform/
 └── common/          # Shared model and property-catalog behavior
 ```
 
-For the design details, see:
+For design and agent routing, start with [AGENTS.md](AGENTS.md) and the full documentation index in [docs/README.md](docs/README.md). Core references:
 
 - [Architecture](docs/architecture.md)
 - [Data model](docs/data-model.md)

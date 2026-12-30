@@ -1,5 +1,8 @@
 # Architecture
 
+For documentation routing, code locations, and fix/build workflows, see [README.md](README.md) and the
+repository [AGENTS.md](../AGENTS.md).
+
 ## Application structure
 
 The application is divided into small Django apps. Each app has one main

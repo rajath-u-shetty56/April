@@ -5,11 +5,7 @@ description: Use when researching, adding, or changing an April analytics metric
 
 # Adding April metrics
 
-Start at [the metric reference](../../../docs/metric-reference.md) and the nearest
-[semantics guidance](../../../src/analytics_platform/semantics/AGENTS.md). Check the
-current branch and inspect the runner, configuration, seeds, and focused tests for
-the metric. Identify whether the request is research, implementation, or both. End a
-research-only pass with the evidence and open decisions.
+Start at [AGENTS.md](../../../AGENTS.md), [docs/README.md](../../../docs/README.md), [the metric reference](../../../docs/metric-reference.md), and [semantics AGENTS.md](../../../src/analytics_platform/semantics/AGENTS.md). For June-related work, read the relevant row in [june-feature-parity.md](../../../docs/research/june-feature-parity.md) before proposing a new report type. Check the current branch and inspect the runner, configuration, seeds, and focused tests for the metric. Identify whether the request is research, implementation, or both. End a research-only pass with the evidence and open decisions.
 
 ## Research the metric
 
@@ -33,8 +29,9 @@ directly, such as `denominator`, `active days`, `first event`, `exact period`, o
 
 For a June-style feature audit, check the popularity denominator separately from the
 eligible adoption denominator. Look for the day-based frequency example and verify whether
-the source specifies how it aggregates across accounts. See the
-[repository’s June research](../../../docs/research/june-platform-research.md).
+the source specifies how it aggregates across accounts. See
+[june-feature-parity.md](../../../docs/research/june-feature-parity.md) and
+[june-platform-research.md](../../../docs/research/june-platform-research.md).
 
 ## Define, implement, and verify
 

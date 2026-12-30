@@ -1,6 +1,7 @@
 # Semantic reporting guidance
 
-Read `docs/metric-reference.md`, `docs/semantic-reporting.md`, `docs/semantic-condition-engine.md`, and
+Repository entry: `AGENTS.md` and `docs/README.md` (routing and code map). Read
+`docs/metric-reference.md`, `docs/semantic-reporting.md`, `docs/semantic-condition-engine.md`, and
 `docs/customer-onboarding-and-semantic-configuration.md` before changing semantics.
 
 - Semantic definitions are reviewed configuration layered over generic events; they are not inferred

@@ -1,7 +1,8 @@
 # MCP adapter guidance
 
-Read the analytics and MCP sections of `docs/architecture.md` and
-`docs/semantic-query-service.md` before editing.
+Repository entry: `AGENTS.md` and `docs/README.md`. Read the analytics and MCP sections of
+`docs/architecture.md`, `docs/semantic-reporting.md`, and `docs/semantic-query-service.md` before
+editing.
 
 - MCP is an interface over deterministic analytics services, not a second analytics engine.
 - Prefer a small set of composable discovery and query tools. Add a specialized tool only when it
