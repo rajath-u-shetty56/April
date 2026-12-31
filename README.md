@@ -323,10 +323,10 @@ uv run pytest
 
 The suite runs against PostgreSQL and covers ingestion, analytics, MCP, semantics, and reporting.
 
-Cross-layer stress tests live in `tests/validation/` (Tier 0–2 on every run; OULAD Tier 3
-opt-in). See [docs/research/stress-test-program.md](docs/research/stress-test-program.md). CI runs
-`pytest tests/validation/` on pull requests via `.github/workflows/validation.yml`; OULAD runs
-nightly in `validation-oulad.yml`.
+Cross-layer stress tests live in `tests/validation/` and run with the rest of the suite. See
+[docs/research/stress-test-program.md](docs/research/stress-test-program.md). CI runs the same
+`uv run pytest` through `.github/workflows/validation.yml`. Tests need PostgreSQL running but no
+`.env` file; they use their own test database.
 
 For an optional black-box check against a running Django server, set the same
 `ANALYTICS_BASE_URL` and `ANALYTICS_INGESTION_KEY` used by the mock loader, then run:

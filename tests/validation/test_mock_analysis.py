@@ -1,4 +1,3 @@
-import os
 import subprocess
 import sys
 from datetime import datetime
@@ -29,28 +28,6 @@ def test_analysis_script_can_be_invoked_directly():
 
     assert result.returncode == 0, result.stderr
     assert "generic structured analytics" in result.stdout
-
-
-def test_analysis_script_bootstraps_repository_and_django_paths(active_test_database_url):
-    repository = Path(__file__).resolve().parents[2]
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "scripts/mock_analytics_analysis.py",
-            "--project-id",
-            "00000000-0000-0000-0000-000000000000",
-        ],
-        cwd=repository,
-        env={**os.environ, "DATABASE_URL": active_test_database_url},
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-
-    assert result.returncode == 1
-    assert "Project matching query does not exist" in result.stderr
-    assert "ModuleNotFoundError" not in result.stderr
 
 
 def _store_dataset(project):

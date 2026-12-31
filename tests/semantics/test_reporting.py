@@ -1085,3 +1085,57 @@ def test_publishing_rejects_missing_references_and_behavior_step_overrides(proje
     }
     with pytest.raises(ValidationError, match="behavior condition"):
         report.full_clean()
+
+
+def test_activation_ignores_milestone_order_and_excludes_its_deadline(project):
+    _seed(project)
+    GroupProfile.objects.create(
+        project=project,
+        group_type="account",
+        group_key="charlie",
+        properties={"contact_center_status": "active", "contact_center_plan": "basic"},
+    )
+    for name in ("entered", "browsed", "posted"):
+        _behavior(project, name, _event_is(name))
+    # Entry is Jan 5, so the 14-day window ends at midnight on Jan 19.
+    for account, browsed, posted in (
+        ("acme", (6, 10), (6, 20)),
+        ("bravo", (6, 20), (6, 10)),
+        ("charlie", (6, 0), (19, 0)),
+    ):
+        for name, (day, hour) in (("entered", (5, 0)), ("browsed", browsed), ("posted", posted)):
+            timestamp = datetime(2026, 1, day, hour, tzinfo=UTC)
+            _event(project, name, f"user:{account}", account, timestamp)
+    _report(
+        project,
+        "onboarding",
+        ReportType.ACTIVATION,
+        {
+            "group_type": "account",
+            "audience_key": "active_contact_center_accounts",
+            "entry_behavior_key": "entered",
+            "window_days": 14,
+            "milestones": [
+                {"key": "browsed", "label": "Browsed", "behavior_key": "browsed"},
+                {"key": "posted", "label": "Posted", "behavior_key": "posted"},
+            ],
+        },
+    )
+    _report(
+        project,
+        "browse_then_post",
+        ReportType.FUNNEL,
+        {
+            "correlation": {"kind": "distinct_id"},
+            "steps": [{"behavior_key": "browsed"}, {"behavior_key": "posted"}],
+        },
+    )
+
+    activation = _run(project, "onboarding")
+    funnel = _run(project, "browse_then_post")
+
+    assert activation["eligible_group_count"] == 3
+    assert [item["completed_group_count"] for item in activation["milestones"]] == [3, 2]
+    assert activation["activated_group_count"] == 2
+    assert funnel["started_cohort_count"] == 3
+    assert funnel["completed_cohort_count"] == 2

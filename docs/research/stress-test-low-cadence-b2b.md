@@ -8,7 +8,7 @@ Program context: [stress-test-program.md](stress-test-program.md).
 
 Exercise April on a **sparse, account-centric** pattern: contracts and logins on a **monthly**
 cadence, current-profile audiences, and semantic reports for **active**, **retention**, and
-**feature adoption**—without Contact Center or OULAD semantics.
+**feature adoption**—without Contact Center semantics.
 
 ## Mapping
 

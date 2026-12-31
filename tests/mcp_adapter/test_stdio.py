@@ -1,9 +1,12 @@
 import os
+import sys
 from datetime import UTC, datetime
 from pathlib import Path
+from urllib.parse import quote
 from uuid import uuid4
 
 import pytest
+from django.db import connection
 from mcp import StdioServerParameters
 from mcp.client import Client
 
@@ -30,6 +33,21 @@ def malformed_event(project):
     return leaked_secret
 
 
+def _active_test_database_url() -> str:
+    settings = connection.settings_dict
+    user = quote(str(settings.get("USER") or ""), safe="")
+    password = quote(str(settings.get("PASSWORD") or ""), safe="")
+    credentials = user
+    if password:
+        credentials = f"{user}:{password}"
+    if credentials:
+        credentials += "@"
+    host = settings.get("HOST") or "localhost"
+    port = f":{settings['PORT']}" if settings.get("PORT") else ""
+    name = quote(str(settings["NAME"]), safe="")
+    return f"postgresql://{credentials}{host}{port}/{name}"
+
+
 def _error_text(result) -> str:
     return " ".join(block.text for block in result.content if hasattr(block, "text"))
 
@@ -37,17 +55,17 @@ def _error_text(result) -> str:
 @pytest.mark.anyio
 @pytest.mark.django_db(transaction=True)
 async def test_real_stdio_server_uses_only_environment_project_scope(
-    project, malformed_event, capfd, active_test_database_url
+    project, malformed_event, capfd
 ):
     repository = Path(__file__).resolve().parents[2]
     environment = {
         **os.environ,
-        "DATABASE_URL": active_test_database_url,
+        "DATABASE_URL": _active_test_database_url(),
         "ANALYTICS_PROJECT_ID": str(project.pk),
     }
     parameters = StdioServerParameters(
-        command="uv",
-        args=["run", "python", "scripts/run_analytics_mcp.py"],
+        command=sys.executable,
+        args=["scripts/run_analytics_mcp.py"],
         env=environment,
         cwd=repository,
     )
