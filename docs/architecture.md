@@ -134,7 +134,9 @@ Event-property references require an event and may omit product to span every ma
 definition across products. Property queries return coverage per definition: base event count,
 property-present count (including explicit JSON null), explicit-null count, missing-property count,
 and final matched count. Property dimensions encode scalar values, explicit nulls, and missing keys
-as separate buckets; nested objects and arrays cannot be grouping keys. Reserved profile-update
+as separate buckets; nested objects and arrays cannot be grouping keys. A property filter or
+dimension limits the whole query to the definitions that have the property. A property aggregation
+covers only those definitions and leaves the other aggregations unchanged. Reserved profile-update
 events are excluded from general event queries. The maximum window is 366 days, `in` and `not_in`
 accept at most 100 values, and a comparison period must have the same duration as its current
 period. A missing comparison group uses zero for counts and sums, but `null` for averages, minima,
@@ -149,15 +151,21 @@ was eligible. Adoption returns matching event depth as total events and median e
 group. Funnels can correlate ordered steps by group key, exact `distinct_id`, or a shared observed
 string or number event property. Each step requires a distinct later occurrence, and correlation
 values are not returned. A funnel needs `state_basis` only when group filters read profile state.
+A group activity comparison covers every group that matches in either window and uses its actual
+counts in both. Profile history breaks timestamp ties by arrival time. Two identifications of one
+group with the same timestamp in one bulk request share an arrival time, so their historical order is
+not defined.
 Comparisons reuse a shared comparison
 service so event and group tools report aligned current, baseline, delta, and percent-change rows
 through one contract.
 
-The MCP adapter sets PostgreSQL `statement_timeout` with transaction-local `set_config(..., true)`
-inside each analytics tool execution. It does not put a timeout in Django's global database
+HTTP and MCP analytics requests share `common/analytics_execution.py`. It sets PostgreSQL
+`statement_timeout` from `ANALYTICS_QUERY_TIMEOUT_MS` (default 15 seconds) with transaction-local
+`set_config(..., true)`, and starts no further statement once the request has used
+`ANALYTICS_REQUEST_TIMEOUT_MS` (default 60 seconds). It does not put a timeout in Django's global database
 configuration, so ingestion, migrations, admin operations, and catalog backfills do not inherit the
-analytics limit. Non-PostgreSQL test databases skip this PostgreSQL-specific setting.
-MCP responses are limited by `ANALYTICS_MAX_RESPONSE_BYTES`, which defaults to 1 MiB. Historical
+analytics limit.
+Responses are limited by `ANALYTICS_MAX_RESPONSE_BYTES`, which defaults to 1 MiB. Historical
 group reconstruction is capped at 100,000 matching profile events, and unscoped current-state
 analysis is capped at 20,000 groups. Oversized work fails explicitly instead of returning partial
 results.

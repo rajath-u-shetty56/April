@@ -2,8 +2,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from django.db.models import CharField, F, Func, Q, QuerySet
+from django.db.models import Case, CharField, F, Func, JSONField, Q, QuerySet, Value, When
 from django.db.models.fields.json import HasKey, KeyTransform
+from django.db.models.lookups import Exact
 
 from analytics_platform.semantics.conditions import validate_condition
 
@@ -96,7 +97,7 @@ class _Compiler:
     ) -> Q:
         parent: object = F(field_name)
         for key in keys[:-1]:
-            parent = KeyTransform(key, parent)
+            parent = _object_or_empty(KeyTransform(key, parent))
         present = Q(HasKey(parent, keys[-1]))
         if operator == "exists":
             return present if node_exists(value) else ~present
@@ -119,6 +120,16 @@ class _Compiler:
         self.alias_index += 1
         self.aliases[alias] = expression
         return alias
+
+
+def _object_or_empty(expression: object) -> Case:
+    """Read an absent or non-object parent as {}, so its keys are missing instead of NULL."""
+    json_type = Func(expression, function="jsonb_typeof", output_field=CharField())
+    return Case(
+        When(Exact(json_type, Value("object")), then=expression),
+        default=Value({}, output_field=JSONField()),
+        output_field=JSONField(),
+    )
 
 
 def node_exists(value: object) -> bool:

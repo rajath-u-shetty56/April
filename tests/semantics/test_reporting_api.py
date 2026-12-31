@@ -323,7 +323,6 @@ def _slow_query(*args, **kwargs):
         cursor.execute("SELECT pg_sleep(5)")
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL statement timeout")
 def test_reporting_endpoints_return_400_when_a_query_times_out(
     api_client, staff_user, project, settings, monkeypatch
 ):

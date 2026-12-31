@@ -18,7 +18,8 @@ is enough.
 - **Triple oracle:** independent counter (CSV/script) → HTTP → MCP when testing trusted dashboards.
 - **Determinism:** stable UUIDs (`uuid5` namespaces), fixed periods, no `datetime.now()` in expectations.
 - **Ingestion path:** use public `/capture/` and `/bulk/` when the scenario is producer-realistic;
-  use `ingest_event` only when HTTP is not the subject under test.
+  use `ingest_event` only when HTTP is not the subject under test. Ingesting the full mock dataset
+  takes over a minute, so use the `stored_mock_dataset` fixture when ingestion is not the subject.
 - **Semantics:** create definitions in test setup or via management commands; use `published` status.
 - **Failures:** assert with report key, product, period, and population basis in the message.
 

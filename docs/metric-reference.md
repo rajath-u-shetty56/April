@@ -91,8 +91,9 @@ window. The denominator is the set that reached the first step. Each step return
 the start; steps after the first also return `conversion_rate_from_previous`. Overall completion
 uses the final step as its numerator. The empty starter cohort yields 0%. The report window bounds
 all steps.
-Explicit group filters can use supported state bases, and dashboard profile filters use current
-state. See [the funnel service](../src/analytics_platform/analytics/group_queries.py).
+Explicit group filters use the report's `state_basis`. Dashboard profile filters select groups by
+current state in addition, without changing that basis; the result then includes
+`dashboard_filter_state_basis: current_group_profile`. See [the funnel service](../src/analytics_platform/analytics/group_queries.py).
 
 **Fixture.** Two users enter a flow. Both complete A and B within their allotted windows, but one
 does B before A. When represented as two groups, the unordered checklist can show 100% for both

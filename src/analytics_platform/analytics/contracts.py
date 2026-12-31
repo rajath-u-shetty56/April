@@ -6,13 +6,18 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 MAX_QUERY_WINDOW = timedelta(days=366)
+MAX_ANALYSIS_GROUPS = 20_000
 
 
 class AnalyticsInputError(ValueError):
     """A sanitized error caused by an analytics query argument."""
 
 
-def _iso_utc(value: datetime) -> str:
+class AnalyticsNotFoundError(AnalyticsInputError):
+    """The requested dashboard, report, or group does not exist."""
+
+
+def iso_utc(value: datetime) -> str:
     return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
@@ -36,7 +41,7 @@ class TimeRange:
         return cls(start=normalized_start, end=normalized_end)
 
     def as_dict(self) -> dict[str, str]:
-        return {"start": _iso_utc(self.start), "end": _iso_utc(self.end)}
+        return {"start": iso_utc(self.start), "end": iso_utc(self.end)}
 
 
 @dataclass(frozen=True)

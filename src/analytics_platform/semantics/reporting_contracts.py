@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from analytics_platform.analytics.group_queries import MAX_FUNNEL_STEPS
+
 
 class ReportConfigurationError(ValueError):
     """Raised when a published report or dashboard configuration is invalid."""
@@ -7,28 +9,92 @@ class ReportConfigurationError(ValueError):
 
 MAX_DASHBOARD_PROFILE_FILTERS = 10
 
-REPORT_TYPES = frozenset(
-    {
-        "kpi",
-        "trend",
-        "ranking",
-        "feature_adoption",
-        "funnel",
-        "retention",
-        "engagement",
-        "power_usage",
-        "period_comparison",
-        "slipping_away",
-        "seat_utilization",
-        "activation",
-        "feature_audit",
-    }
-)
+_METRIC_FIELDS = {"behavior_key", "metric", "group_type"}
+_AUDIENCE_FIELDS = {"behavior_key", "audience_key", "group_type"}
+REPORT_FIELDS = {
+    "kpi": _METRIC_FIELDS,
+    "trend": _METRIC_FIELDS | {"interval", "cohort_mode"},
+    "ranking": _METRIC_FIELDS | {"direction"},
+    "feature_adoption": {"feature_key", "audience_key", "group_type"},
+    "feature_audit": {
+        "feature_keys",
+        "feature_population_behavior_key",
+        "activity_behavior_key",
+        "audience_key",
+        "group_type",
+    },
+    "activation": {
+        "audience_key",
+        "group_type",
+        "milestones",
+        "entry_behavior_key",
+        "window_days",
+    },
+    "power_usage": {"behavior_key", "entity_kind", "group_type", "window_days"},
+    "retention": {
+        "behavior_key",
+        "return_behavior_key",
+        "entity_kind",
+        "group_type",
+        "cohort_mode",
+        "interval",
+    },
+    "engagement": _AUDIENCE_FIELDS
+    | {
+        "measurement",
+        "active_min_events",
+        "power_min_events",
+        "active_min_days",
+        "power_min_days",
+        "normalization_days",
+    },
+    "period_comparison": _AUDIENCE_FIELDS | {"change_threshold_percent", "comparison_mode"},
+    "slipping_away": _AUDIENCE_FIELDS | {"inactivity_days", "minimum_prior_events"},
+    "seat_utilization": _AUDIENCE_FIELDS | {"licensed_seat_property"},
+    "funnel": {
+        "group_type",
+        "steps",
+        "correlation",
+        "group_filters",
+        "state_basis",
+        "conversion_window_days",
+    },
+}
+MILESTONE_FIELDS = {"key", "label", "behavior_key", "minimum_events"}
+FUNNEL_EVENT_STEP_FIELDS = {"label", "event", "product", "filters"}
+CORRELATION_FIELDS = {
+    "group_key": {"kind", "group_type"},
+    "distinct_id": {"kind"},
+    "property": {"kind", "property_name"},
+}
+DASHBOARD_FIELDS = {
+    "sections",
+    "group_type",
+    "group_display_property",
+    "group_detail_properties",
+    "filter_properties",
+    "account_health",
+}
+SECTION_FIELDS = {"key", "title", "reports"}
+ACCOUNT_HEALTH_REPORTS = {
+    "comparison_report_key": "period_comparison",
+    "engagement_report_key": "engagement",
+    "slipping_report_key": "slipping_away",
+    "activation_report_key": "activation",
+}
+ACCOUNT_HEALTH_FIELDS = {
+    "group_type",
+    "primary_behavior_key",
+    "feature_keys",
+    "profile_properties",
+    "profile_property_labels",
+    *ACCOUNT_HEALTH_REPORTS,
+}
 METRICS = frozenset({"event_count", "distinct_id_count", "distinct_group_count"})
 
 
 def validate_report_configuration(report_type: str, config: object) -> None:
-    if report_type not in REPORT_TYPES:
+    if report_type not in REPORT_FIELDS:
         raise ReportConfigurationError("Unsupported report type.")
     if not isinstance(config, dict):
         raise ReportConfigurationError("Report configuration must be an object.")
@@ -195,6 +261,8 @@ def validate_report_configuration(report_type: str, config: object) -> None:
     steps = config.get("steps")
     if not isinstance(steps, list) or len(steps) < 2:
         raise ReportConfigurationError("Funnel reports require at least two steps.")
+    if len(steps) > MAX_FUNNEL_STEPS:
+        raise ReportConfigurationError(f"Funnel reports allow at most {MAX_FUNNEL_STEPS} steps.")
     for index, step in enumerate(steps):
         if not isinstance(step, dict):
             raise ReportConfigurationError(f"Funnel step {index} must be an object.")
@@ -219,12 +287,44 @@ def validate_report_configuration(report_type: str, config: object) -> None:
         raise ReportConfigurationError("Funnel correlation is required.")
     if correlation["kind"] == "property":
         _nonblank(correlation.get("property_name"), "correlation.property_name")
+    group_type = correlation.get("group_type", config.get("group_type"))
+    if correlation["kind"] == "group_key" or config.get("group_filters"):
+        _nonblank(group_type, "group_type")
+    if config.get("group_filters"):
+        _nonblank(config.get("state_basis"), "state_basis")
     if "conversion_window_days" in config:
         _positive_integer(config["conversion_window_days"], "conversion_window_days")
         if config["conversion_window_days"] > 366:
             raise ReportConfigurationError(
                 "conversion_window_days must be at most 366."
             )
+
+
+def reject_unknown_report_fields(report_type: str, config: dict[str, object]) -> None:
+    """Catch misspelled settings when publishing; reports already published keep running."""
+    _reject_unknown(config, REPORT_FIELDS[report_type], "configuration")
+    if report_type == "activation":
+        for index, milestone in enumerate(config["milestones"]):
+            _reject_unknown(milestone, MILESTONE_FIELDS, f"milestones[{index}]")
+    if report_type == "funnel":
+        correlation = config["correlation"]
+        _reject_unknown(correlation, CORRELATION_FIELDS[correlation["kind"]], "correlation")
+        for index, step in enumerate(config["steps"]):
+            if not step.get("behavior_key"):
+                _reject_unknown(step, FUNNEL_EVENT_STEP_FIELDS, f"steps[{index}]")
+
+
+def reject_unknown_dashboard_fields(layout: dict[str, object]) -> None:
+    _reject_unknown(layout, DASHBOARD_FIELDS, "layout")
+    for index, section in enumerate(layout["sections"]):
+        _reject_unknown(section, SECTION_FIELDS, f"sections[{index}]")
+    if layout.get("account_health") is not None:
+        _reject_unknown(layout["account_health"], ACCOUNT_HEALTH_FIELDS, "account_health")
+
+
+def _reject_unknown(value: dict[str, object], allowed: set[str], name: str) -> None:
+    if unknown := sorted(set(value) - allowed):
+        raise ReportConfigurationError(f"{name} has unsupported fields: {', '.join(unknown)}.")
 
 
 def validate_dashboard_profile_filters(filters: object) -> dict[str, str]:
@@ -300,14 +400,7 @@ def validate_dashboard_layout(layout: object) -> None:
         return
     if not isinstance(account_health, dict):
         raise ReportConfigurationError("account_health must be an object.")
-    for field in (
-        "group_type",
-        "primary_behavior_key",
-        "comparison_report_key",
-        "engagement_report_key",
-        "slipping_report_key",
-        "activation_report_key",
-    ):
+    for field in ("group_type", "primary_behavior_key", *ACCOUNT_HEALTH_REPORTS):
         _nonblank(account_health.get(field), f"account_health.{field}")
     for field in ("feature_keys", "profile_properties"):
         values = account_health.get(field, [])

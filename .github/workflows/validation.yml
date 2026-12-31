@@ -57,3 +57,6 @@ jobs:
 
       - name: Full test suite
         run: uv run pytest -q --tb=short
+
+      - name: Dashboard page script tests
+        run: node --test tests/ui/*.test.mjs

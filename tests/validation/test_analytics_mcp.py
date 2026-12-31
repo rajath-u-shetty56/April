@@ -10,16 +10,6 @@ from scripts.mock_analytics_dataset import ANALYSIS_CUTOFF, DATASET_START
 pytestmark = pytest.mark.django_db(transaction=True)
 
 
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
-
-
-@pytest.fixture
-def ingested_validation_dataset(ingested_mock_dataset):
-    return ingested_mock_dataset
-
-
 async def _call(client, name, arguments, project_id, outputs):
     result = await client.call_tool(name, arguments)
     assert result.is_error is False, (name, result.content)
@@ -46,9 +36,9 @@ def _activity_rules_for_acme(dataset, start, end):
 
 @pytest.mark.anyio
 async def test_mcp_exposes_generic_catalog_and_structured_query_tools(
-    project, ingested_validation_dataset
+    project, stored_mock_dataset
 ):
-    dataset = ingested_validation_dataset
+    dataset = stored_mock_dataset
     current_start = (ANALYSIS_CUTOFF - timedelta(days=30)).isoformat()
     previous_start = (ANALYSIS_CUTOFF - timedelta(days=60)).isoformat()
     history_start = DATASET_START.isoformat()
@@ -171,10 +161,10 @@ async def test_mcp_exposes_generic_catalog_and_structured_query_tools(
         )
 
     assert catalog["counts"]["event_definitions"] == 24
-    assert catalog["event_properties"]["returned_count"] > 0
-    assert catalog["group_properties"]["returned_count"] > 0
-    assert event_activity["rows"]["returned_count"] > 0
-    assert event_activity["comparison"]["current"]["returned_count"] > 0
+    assert catalog["event_properties"]["returned_count"] == 100
+    assert catalog["group_properties"]["returned_count"] == 8
+    assert event_activity["rows"]["returned_count"] == 4
+    assert event_activity["comparison"]["current"]["returned_count"] == 4
     assert state["state_basis"] == "period_end"
     assert state["groups"]["total_count"] == 32
     assert state["groups"]["returned_count"] == 32
@@ -184,8 +174,8 @@ async def test_mcp_exposes_generic_catalog_and_structured_query_tools(
     assert overlap["identity_resolution_performed"] is False
     assert "does not establish" in overlap["zero_result_interpretation"]
     assert adoption["eligibility_filters"]
-    assert adoption["denominator"] > 0
-    assert funnel["steps"][0]["cohort_count"] >= funnel["steps"][1]["cohort_count"]
+    assert (adoption["numerator"], adoption["denominator"]) == (8, 8)
+    assert [step["cohort_count"] for step in funnel["steps"]] == [27, 27]
     assert transitions["state_basis"] == "event_time"
     assert comparison["match"] == "any"
 

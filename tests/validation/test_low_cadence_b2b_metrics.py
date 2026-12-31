@@ -27,6 +27,7 @@ from scripts.low_cadence_b2b_dataset import (
     SCENARIOS,
     build_events,
 )
+from tests.support import report_data
 
 DASHBOARD_KEY = "executive_overview"
 DASHBOARD_PARAMS = {
@@ -152,14 +153,6 @@ def staff_dashboard_client(project, django_user_model):
     return get
 
 
-def _report_data(payload, report_key):
-    for section in payload["sections"]:
-        for item in section["reports"]:
-            if item["report"]["key"] == report_key:
-                return item["data"]
-    raise AssertionError(f"report {report_key!r} not found")
-
-
 def _login_events(project):
     return Event.objects.filter(
         project=project,
@@ -282,16 +275,16 @@ async def test_low_cadence_b2b_dashboard_http_mcp_and_metric_oracles(
     assert not result.is_error, result.content
     assert http_payload == result.structured_content
 
-    active = _report_data(http_payload, "active_accounts")
+    active = report_data(http_payload, "active_accounts")
     expected_months = await sync_to_async(oracle_active_accounts_by_month)(project)
     assert {row["period_start"]: row["value"] for row in active["rows"]} == expected_months
 
-    adoption = _report_data(http_payload, "export_adoption")
+    adoption = report_data(http_payload, "export_adoption")
     numerator, denominator = await sync_to_async(oracle_export_adoption)(project)
     assert adoption["numerator"] == numerator
     assert adoption["denominator"] == denominator
     assert adoption["adoption_rate"] == round(100 * numerator / denominator, 2)
 
-    retention = _report_data(http_payload, "contract_retention")
+    retention = report_data(http_payload, "contract_retention")
     expected_aggregate = await sync_to_async(oracle_retention_aggregate)(project)
     assert retention["aggregate"] == expected_aggregate

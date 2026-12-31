@@ -2,8 +2,8 @@
 
 The condition engine turns configured SaaS concepts into reusable rules over the
 generic event model. It contains no Helpdesk or Contact Center names. Product
-meaning belongs in semantic definitions; the engine only validates and evaluates
-their condition JSON.
+meaning belongs in semantic definitions; the engine only validates their condition
+JSON and compiles it to PostgreSQL.
 
 ## Condition shape
 
@@ -39,8 +39,9 @@ Supported operators are `equals`, `not_equals`, `in`, `exists`, `greater_than`,
 `greater_than_or_equal`, `less_than`, and `less_than_or_equal`.
 
 Types are strict. A string number does not equal or compare as a JSON number.
-`exists` distinguishes a present `null` from a missing path. Numeric type problems
-become structured warnings in the evaluation result.
+`exists` distinguishes a present `null` from a missing path. A nested path is missing
+when any parent is absent or is not an object. A missing or non-numeric value does not
+match a numeric comparison, and `not` therefore matches it.
 
 ## Definition lifecycle
 
@@ -61,7 +62,7 @@ creating duplicates. It does not change other products or projects.
 
 ## Current boundary
 
-**Implemented:** validate and evaluate conditions in Python; compile published
+**Implemented:** validate conditions in Python; compile published
 behavior and current group-profile audience conditions to PostgreSQL through
 `semantics/query_compiler.py`; enforce publish-time validation so draft definitions
 can be incomplete while published definitions must execute safely.

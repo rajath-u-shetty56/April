@@ -5,41 +5,44 @@ from __future__ import annotations
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
-from django.db.models import Case, Count, F, Max, Min, OuterRef, Subquery, When
+from django.db.models import Count, F, Max, Min, OuterRef, Q, Subquery
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
 
-from analytics_platform.analytics.contracts import BoundedList, TimeRange
+from analytics_platform.analytics.contracts import BoundedList, TimeRange, iso_utc
+from analytics_platform.analytics.group_queries import analyze_group_funnel
 from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics.funnel_steps import resolve_funnel_steps
+from analytics_platform.semantics.models import ReportType
 from analytics_platform.semantics.reporting_helpers import (
     _activity_buckets,
-    _behavior_events,
     _bucket_period_end,
     _bucket_start,
+    _comparison_periods,
     _eligible_group_keys,
     _entity_activity,
     _first_activity,
     _group_active_day_counts,
     _group_event_counts,
-    _iso,
     _metric_expression,
     _require_matching_group_scope,
     _time_buckets,
 )
 from analytics_platform.semantics.services import (
     analyze_feature_adoption,
+    behavior_events,
     query_behavior_usage,
     resolve_behavior,
 )
 
 
-def _execute_kpi(project, product_key, config, period, group_scope=None):
+def _execute_kpi(project, product_key, config, period, *, limit, group_scope=None):
     metric = config.get("metric", "event_count")
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     aggregation = _metric_expression(metric, config.get("group_type"))
 
     def metric_value(target_period):
-        return _behavior_events(
+        return behavior_events(
             project,
             behavior.condition,
             target_period,
@@ -54,13 +57,16 @@ def _execute_kpi(project, product_key, config, period, group_scope=None):
     change_percent = (
         round(change * 100 / previous_value, 2) if previous_value else None
     )
-    basis = {"filtered": True} if group_scope is not None else query_behavior_usage(
+    basis = query_behavior_usage(
         project,
         product_key=product_key,
         behavior_key=config["behavior_key"],
         period=period,
         group_type=config.get("group_type"),
+        group_scope=group_scope,
     ).to_dict()
+    if group_scope is not None:
+        basis["filtered"] = True
     return {
         "metric": metric,
         "value": value,
@@ -73,9 +79,9 @@ def _execute_kpi(project, product_key, config, period, group_scope=None):
     }
 
 
-def _execute_trend(project, product_key, config, period, group_scope=None):
+def _execute_trend(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
-    query = _behavior_events(project, behavior.condition, period, group_scope=group_scope)
+    query = behavior_events(project, behavior.condition, period, group_scope=group_scope)
     interval = config.get("interval", "week")
     bucket = {
         "day": TruncDay("timestamp", tzinfo=UTC),
@@ -85,7 +91,7 @@ def _execute_trend(project, product_key, config, period, group_scope=None):
     metric = config.get("metric", "event_count")
     if config.get("cohort_mode") == "first_seen":
         entity_kind = "group" if metric == "distinct_group_count" else "distinct_id"
-        events = _behavior_events(project, behavior.condition, group_scope=group_scope)
+        events = behavior_events(project, behavior.condition, group_scope=group_scope)
         counts = Counter(
             _bucket_start(row["first_seen"], interval)
             for row in _first_activity(events, entity_kind, config.get("group_type"), period)
@@ -95,7 +101,7 @@ def _execute_trend(project, product_key, config, period, group_scope=None):
             "interval": interval,
             "cohort_mode": "first_seen",
             "rows": [
-                {"period_start": _iso(start), "value": counts[start]}
+                {"period_start": iso_utc(start), "value": counts[start]}
                 for start in _time_buckets(period, interval)
             ],
         }
@@ -111,18 +117,18 @@ def _execute_trend(project, product_key, config, period, group_scope=None):
         "metric": metric,
         "interval": interval,
         "rows": [
-            {"period_start": _iso(start), "value": counts.get(start, 0)}
+            {"period_start": iso_utc(start), "value": counts.get(start, 0)}
             for start in _time_buckets(period, interval)
         ],
     }
 
 
-def _execute_ranking(project, product_key, config, period, limit, group_scope=None):
+def _execute_ranking(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     group_type = config["group_type"]
     _require_matching_group_scope(group_scope, group_type)
     metric = config.get("metric", "event_count")
-    query = _behavior_events(
+    query = behavior_events(
         project, behavior.condition, period, group_scope=group_scope
     ).annotate(
         _report_group_key=KeyTextTransform(group_type, "groups")
@@ -150,7 +156,7 @@ def _execute_ranking(project, product_key, config, period, limit, group_scope=No
     }
 
 
-def _execute_retention(project, product_key, config, period, limit, group_scope=None):
+def _execute_retention(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     entity_kind = config.get("entity_kind", "group")
     cohort_mode = config.get("cohort_mode", "active_period")
@@ -161,7 +167,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
     return_key = config.get("return_behavior_key")
     return_behavior = resolve_behavior(project, product_key, return_key) if return_key else behavior
     activity_by_bucket = _activity_buckets(
-        _behavior_events(project, return_behavior.condition, period, group_scope=group_scope),
+        behavior_events(project, return_behavior.condition, period, group_scope=group_scope),
         entity_kind,
         group_type,
         period,
@@ -169,7 +175,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
     )
     buckets = sorted(activity_by_bucket)
     if cohort_mode == "first_seen":
-        entry_events = _behavior_events(project, behavior.condition, group_scope=group_scope)
+        entry_events = behavior_events(project, behavior.condition, group_scope=group_scope)
         cohorts_by_bucket = {bucket: set() for bucket in buckets}
         for row in _first_activity(entry_events, entity_kind, group_type, period):
             cohorts_by_bucket[_bucket_start(row["first_seen"], interval)].add(
@@ -177,7 +183,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
             )
     elif return_behavior != behavior:
         cohorts_by_bucket = _activity_buckets(
-            _behavior_events(project, behavior.condition, period, group_scope=group_scope),
+            behavior_events(project, behavior.condition, period, group_scope=group_scope),
             entity_kind,
             group_type,
             period,
@@ -201,7 +207,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
             periods.append(
                 {
                     "offset": offset,
-                    "period_start": _iso(activity_start),
+                    "period_start": iso_utc(activity_start),
                     "retained_groups": retained,
                     "retained_entities": retained,
                     "retention_rate": round(retained * 100 / len(cohort), 2),
@@ -210,7 +216,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
             )
         cohorts.append(
             {
-                "cohort_start": _iso(cohort_start),
+                "cohort_start": iso_utc(cohort_start),
                 "cohort_size": len(cohort),
                 "periods": periods,
             }
@@ -254,7 +260,7 @@ def _execute_retention(project, product_key, config, period, limit, group_scope=
     }
 
 
-def _execute_power_usage(project, product_key, config, period, group_scope):
+def _execute_power_usage(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     entity_kind = config.get("entity_kind", "distinct_id")
     group_type = config.get("group_type")
@@ -271,7 +277,7 @@ def _execute_power_usage(project, product_key, config, period, group_scope):
             "rows": [],
         }
     window = TimeRange.create(start, end)
-    events = _behavior_events(project, behavior.condition, window, group_scope=group_scope)
+    events = behavior_events(project, behavior.condition, window, group_scope=group_scope)
     days_per_entity = (
         _entity_activity(events, entity_kind, group_type)
         .values("_report_entity_key")
@@ -297,36 +303,24 @@ def _execute_power_usage(project, product_key, config, period, group_scope):
     }
 
 
-def _execute_slipping_away(
-    project, product_key, config, period, limit, *, group_key=None, group_scope=None
-):
+def _execute_slipping_away(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     group_type = config["group_type"]
-    _require_matching_group_scope(group_scope, group_type)
-    eligible_keys, audience = _eligible_group_keys(
-        project,
-        product_key,
-        config["audience_key"],
-        group_type,
-        group_key=group_key,
-        allowed_keys=group_scope[1] if group_scope else None,
-    )
+    eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     inactivity_days = config["inactivity_days"]
     minimum_prior_events = config.get("minimum_prior_events", 1)
     inactivity_cutoff = period.end - timedelta(days=inactivity_days)
     aggregates = {
         row["_report_group_key"]: row
         for row in (
-            _behavior_events(project, behavior.condition, period=None)
+            behavior_events(project, behavior.condition, period=None)
             .filter(timestamp__lt=period.end)
             .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
             .filter(_report_group_key__in=eligible_keys)
             .values("_report_group_key")
             .annotate(
-                prior_event_count=Count(Case(When(timestamp__lt=inactivity_cutoff, then=1))),
-                recent_event_count=Count(
-                    Case(When(timestamp__gte=inactivity_cutoff, then=1))
-                ),
+                prior_event_count=Count("id", filter=Q(timestamp__lt=inactivity_cutoff)),
+                recent_event_count=Count("id", filter=Q(timestamp__gte=inactivity_cutoff)),
                 last_seen_at=Max("timestamp"),
             )
         )
@@ -345,7 +339,7 @@ def _execute_slipping_away(
         slipping.append(
             {
                 "group_key": group_key,
-                "last_seen_at": _iso(last_seen),
+                "last_seen_at": iso_utc(last_seen),
                 "inactive_days": (period.end - last_seen).days,
                 "prior_event_count": prior,
                 "recent_event_count": recent,
@@ -359,7 +353,7 @@ def _execute_slipping_away(
         "state_basis": "current_group_profile",
         "inactivity_days": inactivity_days,
         "minimum_prior_events": minimum_prior_events,
-        "inactivity_cutoff": _iso(inactivity_cutoff),
+        "inactivity_cutoff": iso_utc(inactivity_cutoff),
         "slipping_group_count": len(slipping),
         "groups": BoundedList.from_items(
             slipping,
@@ -373,23 +367,13 @@ def _execute_slipping_away(
     }
 
 
-def _execute_seat_utilization(
-    project, product_key, config, period, limit, *, group_key=None, group_scope=None
-):
+def _execute_seat_utilization(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     group_type = config["group_type"]
-    _require_matching_group_scope(group_scope, group_type)
-    eligible_keys, audience = _eligible_group_keys(
-        project,
-        product_key,
-        config["audience_key"],
-        group_type,
-        group_key=group_key,
-        allowed_keys=group_scope[1] if group_scope else None,
-    )
+    eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     licensed_property = config["licensed_seat_property"]
     active_rows = (
-        _behavior_events(project, behavior.condition, period)
+        behavior_events(project, behavior.condition, period)
         .annotate(_report_group_key=KeyTextTransform(group_type, "groups"))
         .filter(_report_group_key__in=eligible_keys)
         .values("_report_group_key")
@@ -450,20 +434,10 @@ def _execute_seat_utilization(
     }
 
 
-def _execute_engagement(
-    project, product_key, config, period, limit, *, group_key=None, group_scope=None
-):
+def _execute_engagement(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     group_type = config["group_type"]
-    _require_matching_group_scope(group_scope, group_type)
-    eligible_keys, audience = _eligible_group_keys(
-        project,
-        product_key,
-        config["audience_key"],
-        group_type,
-        group_key=group_key,
-        allowed_keys=group_scope[1] if group_scope else None,
-    )
+    eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     measurement = config.get("measurement", "event_count")
     if measurement == "active_days":
         counts = _group_active_day_counts(
@@ -549,22 +523,15 @@ def _execute_engagement(
     }
 
 
-def _execute_activation(project, product_key, config, period, limit, *, group_scope=None):
+def _execute_activation(project, product_key, config, period, *, limit, group_scope=None):
     group_type = config["group_type"]
-    _require_matching_group_scope(group_scope, group_type)
-    eligible_keys, audience = _eligible_group_keys(
-        project,
-        product_key,
-        config["audience_key"],
-        group_type,
-        allowed_keys=group_scope[1] if group_scope else None,
-    )
+    eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     entry_key = config.get("entry_behavior_key")
     entry_time = None
     if entry_key:
         entry_behavior = resolve_behavior(project, product_key, entry_key)
         entries = _entity_activity(
-            _behavior_events(project, entry_behavior.condition), "group", group_type
+            behavior_events(project, entry_behavior.condition), "group", group_type
         ).filter(_report_entity_key__in=eligible_keys)
         eligible_keys = {
             row["_report_entity_key"]
@@ -582,7 +549,7 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
     for milestone in config["milestones"]:
         behavior = resolve_behavior(project, product_key, milestone["behavior_key"])
         events = _entity_activity(
-            _behavior_events(project, behavior.condition, period), "group", group_type
+            behavior_events(project, behavior.condition, period), "group", group_type
         ).filter(_report_entity_key__in=eligible_keys)
         if entry_time is not None:
             events = events.alias(_entry_time=entry_time).filter(
@@ -665,27 +632,21 @@ def _execute_activation(project, product_key, config, period, limit, *, group_sc
     }
 
 
-def _execute_feature_audit(project, product_key, config, period, limit, *, group_scope=None):
+def _execute_feature_audit(project, product_key, config, period, *, limit, group_scope=None):
     _require_matching_group_scope(group_scope, config["group_type"])
     features = []
     eligible_count = 0
     population_key = config.get("feature_population_behavior_key")
     if population_key:
         group_type = config["group_type"]
-        eligible_keys, _ = _eligible_group_keys(
-            project,
-            product_key,
-            config["audience_key"],
-            group_type,
-            allowed_keys=group_scope[1] if group_scope else None,
-        )
+        eligible_keys, _ = _eligible_group_keys(project, product_key, config, group_scope)
 
         active_day_cache: dict[str, set[tuple[str, datetime]]] = {}
 
         def active_days(behavior_key):
             if behavior_key not in active_day_cache:
                 behavior = resolve_behavior(project, product_key, behavior_key)
-                events = _behavior_events(project, behavior.condition, period)
+                events = behavior_events(project, behavior.condition, period)
                 active_day_cache[behavior_key] = set(
                     _entity_activity(events, "group", group_type)
                     .filter(_report_entity_key__in=eligible_keys)
@@ -751,29 +712,12 @@ def _execute_feature_audit(project, product_key, config, period, limit, *, group
     }
 
 
-def _execute_period_comparison(
-    project, product_key, config, period, limit, *, group_key=None, group_scope=None
-):
+def _execute_period_comparison(project, product_key, config, period, *, limit, group_scope=None):
     behavior = resolve_behavior(project, product_key, config["behavior_key"])
     group_type = config["group_type"]
-    _require_matching_group_scope(group_scope, group_type)
-    eligible_keys, audience = _eligible_group_keys(
-        project,
-        product_key,
-        config["audience_key"],
-        group_type,
-        group_key=group_key,
-        allowed_keys=group_scope[1] if group_scope else None,
-    )
+    eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     comparison_mode = config.get("comparison_mode", "previous_period")
-    if comparison_mode == "split_period":
-        midpoint = period.start + (period.end - period.start) / 2
-        comparison_period = TimeRange.create(period.start, midpoint)
-        current_period = TimeRange.create(midpoint, period.end)
-    else:
-        duration = period.end - period.start
-        comparison_period = TimeRange.create(period.start - duration, period.start)
-        current_period = period
+    comparison_period, current_period = _comparison_periods(config, period)
     previous = _group_event_counts(
         project,
         behavior.condition,
@@ -877,3 +821,57 @@ def _execute_period_comparison(
             "cancellation, or causation."
         ),
     }
+
+
+def _execute_feature_adoption(project, product_key, config, period, *, limit, group_scope=None):
+    _require_matching_group_scope(group_scope, config["group_type"])
+    return analyze_feature_adoption(
+        project,
+        product_key=product_key,
+        feature_key=config["feature_key"],
+        audience_key=config["audience_key"],
+        period=period,
+        group_type=config["group_type"],
+        limit=limit,
+        eligible_group_keys=group_scope[1] if group_scope else None,
+    ).to_dict()
+
+
+def _execute_funnel(project, product_key, config, period, *, limit, group_scope=None):
+    if group_scope is not None:
+        group_type = config["correlation"].get("group_type", config.get("group_type"))
+        _require_matching_group_scope(group_scope, group_type)
+    window_days = config.get("conversion_window_days")
+    data = analyze_group_funnel(
+        project,
+        group_type=config.get("group_type"),
+        period=period,
+        steps=resolve_funnel_steps(project, product_key, config["steps"], period),
+        correlation=config["correlation"],
+        group_filters=config.get("group_filters", ()),
+        state_basis=config.get("state_basis"),
+        conversion_window=timedelta(days=window_days) if window_days is not None else None,
+        allowed_group_keys=group_scope[1] if group_scope else None,
+    )
+    if group_scope is not None:
+        # Dashboard filters select accounts by their profile today; the report's own group
+        # filters keep the state basis that was reviewed.
+        data["dashboard_filter_state_basis"] = "current_group_profile"
+    return data
+
+
+EXECUTORS = {
+    ReportType.KPI: _execute_kpi,
+    ReportType.TREND: _execute_trend,
+    ReportType.RANKING: _execute_ranking,
+    ReportType.FEATURE_ADOPTION: _execute_feature_adoption,
+    ReportType.FUNNEL: _execute_funnel,
+    ReportType.RETENTION: _execute_retention,
+    ReportType.POWER_USAGE: _execute_power_usage,
+    ReportType.ENGAGEMENT: _execute_engagement,
+    ReportType.PERIOD_COMPARISON: _execute_period_comparison,
+    ReportType.SLIPPING_AWAY: _execute_slipping_away,
+    ReportType.SEAT_UTILIZATION: _execute_seat_utilization,
+    ReportType.ACTIVATION: _execute_activation,
+    ReportType.FEATURE_AUDIT: _execute_feature_audit,
+}

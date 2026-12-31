@@ -154,3 +154,27 @@ test("feature audit distinguishes empty eligibility from observed zero adoption"
   assert.match(context.domContent.innerHTML, /Active-day frequency: unavailable/);
   assert.doesNotMatch(context.domContent.innerHTML, />0%</);
 });
+
+test("weighted retention is not partial when only excluded cells are incomplete", () => {
+  const context = dashboardContext();
+  vm.runInContext(setup + `
+    const cell = (start, complete) => ({
+      period_start: start, offset: 0, retained_entities: 5, retention_rate: 100, complete,
+    });
+    domContent.innerHTML = renderRetention({
+      entity_kind: "group",
+      interval: "week",
+      aggregate: [{offset: 0, cohort_size: 5, retained_entities: 5, retention_rate: 100}],
+      cohorts: {items: [
+        {cohort_start: "2026-01-05T00:00:00Z", cohort_size: 5,
+          periods: [cell("2026-01-05T00:00:00Z", true)]},
+        {cohort_start: "2026-01-12T00:00:00Z", cohort_size: 5,
+          periods: [cell("2026-01-12T00:00:00Z", false)]},
+      ]},
+    }, {start: "2026-01-05T00:00:00Z", end: "2026-01-15T00:00:00Z"});
+  `, context);
+  const [, weighted, complete, incomplete] = context.domContent.innerHTML.split("<tr>").slice(1);
+  assert.doesNotMatch(weighted, /Partial/);
+  assert.doesNotMatch(complete, /Partial/);
+  assert.match(incomplete, /Partial/);
+});

@@ -9,13 +9,9 @@ from mcp.client import Client
 from analytics_platform.catalog.models import Project
 from analytics_platform.event_catalog.models import EventDefinition, EventPropertyDefinition
 from analytics_platform.mcp_adapter.server import create_server
+from tests.support import error_text
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
 
 
 @pytest.fixture
@@ -23,10 +19,6 @@ def inactive_project(workspace):
     return Project.objects.create(
         workspace=workspace, key="inactive", name="Inactive", is_active=False
     )
-
-
-def _error_text(result) -> str:
-    return " ".join(block.text for block in result.content if hasattr(block, "text"))
 
 
 def _seed_hidden_property(project):
@@ -112,9 +104,9 @@ async def test_query_events_period_errors_are_specific_and_safe(
         )
 
     assert result.is_error is True
-    assert expected_message in _error_text(result)
-    assert "Traceback" not in _error_text(result)
-    assert "DATABASE_URL" not in _error_text(result)
+    assert expected_message in error_text(result)
+    assert "Traceback" not in error_text(result)
+    assert "DATABASE_URL" not in error_text(result)
 
 
 @pytest.mark.anyio
@@ -152,10 +144,10 @@ async def test_tool_arguments_cannot_override_project_scope_or_query_hidden_prop
     assert override.is_error is False
     assert override.structured_content["scope"] == {"project_id": str(project.pk)}
     assert hidden.is_error is True
-    assert "hidden" in _error_text(hidden)
+    assert "hidden" in error_text(hidden)
     assert unavailable_scope.is_error is True
-    assert "Traceback" not in _error_text(unavailable_scope)
-    assert "DATABASE_URL" not in _error_text(unavailable_scope)
+    assert "Traceback" not in error_text(unavailable_scope)
+    assert "DATABASE_URL" not in error_text(unavailable_scope)
 
 
 @pytest.mark.anyio
@@ -174,8 +166,8 @@ async def test_unexpected_service_failure_is_generic_and_safely_logged(
         result = await client.call_tool("discover_analytics_catalog", {})
 
     assert result.is_error is True
-    assert "Analytics query failed" in _error_text(result)
-    assert "fake-secret" not in _error_text(result)
+    assert "Analytics query failed" in error_text(result)
+    assert "fake-secret" not in error_text(result)
     assert "fake-secret" not in caplog.text
     assert "RuntimeError" in caplog.text
     assert str(project.pk) in caplog.text

@@ -5,6 +5,8 @@ from django.utils import timezone
 
 from analytics_platform.catalog.models import Project
 
+GROUP_IDENTIFY_EVENT = "$groupidentify"
+
 
 class EventQuerySet(models.QuerySet):
     def update(self, **kwargs):

@@ -9,6 +9,7 @@ from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRang
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics.account_health import execute_account_health
 from analytics_platform.semantics.models import (
     BehaviorDefinition,
     DashboardDefinition,
@@ -17,7 +18,6 @@ from analytics_platform.semantics.models import (
     SemanticDefinitionStatus,
 )
 from analytics_platform.semantics.reporting import (
-    execute_account_health,
     execute_dashboard,
     execute_report,
 )
@@ -205,7 +205,12 @@ def test_dashboard_executes_ordered_sections(project):
 
 def test_dashboard_exposes_configured_group_display_metadata(project):
     _seed(project)
-    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    _report(
+        project,
+        "calls",
+        ReportType.RANKING,
+        {"behavior_key": "call_started", "group_type": "account"},
+    )
     DashboardDefinition.objects.create(
         project=project,
         product_key="contact_center",
