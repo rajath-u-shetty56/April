@@ -162,8 +162,8 @@ the executable condition grammar described below.
 A reusable population represented by a JSON condition. `object_type` identifies
 what the report will count, such as `user`, `account`, or another group type.
 Published audience conditions follow the same grammar as behaviors. The current
-engine can evaluate them against supplied group state; historical group-state
-reconstruction is not yet implemented.
+engine applies them to current group profiles; historical group-state
+reconstruction is not yet implemented for audiences.
 
 ### FeatureDefinition
 
@@ -181,13 +181,23 @@ A reusable calculation configured with one generic report type. Supported types 
 semantic definitions or, for funnels, to the existing structured funnel contract in
 `analytics/`. Draft reports may be incomplete; published reports must pass
 type-specific configuration validation in `semantics/reporting_contracts.py`.
+Publishing also rejects unsupported (for example misspelled) settings, references to
+unpublished definitions, and an audience whose object type differs from the report's
+group type. Reports published before a check existed keep running.
 
 ### DashboardDefinition
 
 An ordered set of report keys grouped into named sections. Dashboards store layout
 and composition only; they do not copy calculated values. At execution time every
 report is resolved inside the same project and product scope, with project-wide
-fallback where configured.
+fallback where configured. A project-wide dashboard needs each of its reports to be
+published in at least one product.
+
+A published definition cannot be archived, re-keyed, or moved to another product while a
+published feature, report, or dashboard still resolves to it; the error names the
+dependents. These checks run in `full_clean()`, which the admin and seed commands use.
+Deleting a definition, changing an audience's object type, and changing the type of a
+report used for account health are not checked against dependents.
 
 The reporting runner calculates results on demand in PostgreSQL and returns a
 stable structure consumed by the dashboard API, MCP tools, and staff demo UI. Example
@@ -211,9 +221,8 @@ operators are equality, inequality, membership, existence, and numeric
 comparisons. Values use strict JSON types; the engine does not convert `"42"` to
 `42`. Missing values and explicit `null` values are different.
 
-Evaluation returns a match result plus short reasons and structured warnings.
-For example, comparing a missing or non-numeric property numerically returns an
-`incompatible_property_type` warning rather than raising an application error.
+A missing or non-numeric property does not match a numeric comparison; it does not
+raise an error.
 Conditions are limited to ten nested levels to keep configuration understandable
 and safe to execute.
 

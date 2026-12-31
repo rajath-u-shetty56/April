@@ -92,7 +92,7 @@ you need dashboard-scoped group filters on a single report. `get_account_health`
 account-level evidence and deterministic health classification shown by the UI. The MCP therefore
 uses the same calculations as the dashboard instead of maintaining a parallel analytics
 implementation. Analytics MCP tools, the dashboard results API, and the account health page apply
-a configured per-statement timeout and response-size bound through the shared analytics execution
+a configured per-statement timeout, a total time limit per request, and a response-size bound through the shared analytics execution
 helpers. The HTTP endpoints return 400 when a limit is exceeded.
 
 If one dashboard report has invalid input or configuration, its entry contains `data: null` and
@@ -101,7 +101,11 @@ If one dashboard report has invalid input or configuration, its entry contains `
 The internal dashboard supports date presets and current-profile filters configured by the
 dashboard definition. Contact Center currently exposes customer segment, plan, and entitlement
 status. Filters scope every report in the dashboard, including KPIs, retention, activation,
-feature adoption, funnels, and risk signals.
+feature adoption, funnels, and risk signals. They select groups by their current profile and do
+not change a funnel's own `state_basis`; a filtered funnel reports both bases, the second as
+`dashboard_filter_state_basis`. The page offers at most 200 text values per filter property.
+
+`groups` in a dashboard result describes only the groups that appear in its report rows.
 
 Dashboard discovery lists configured `filter_properties` when present. Pass an optional
 `profile_filters` object to `run_semantic_dashboard`, for example

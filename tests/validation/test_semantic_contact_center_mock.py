@@ -13,6 +13,7 @@ from rest_framework.test import APIClient
 
 from analytics_platform.events.models import Event
 from analytics_platform.mcp_adapter.server import create_server
+from tests.support import report_data
 
 DASHBOARD_KEY = "pm_overview"
 PRODUCT_KEY = "contact_center"
@@ -26,11 +27,6 @@ DASHBOARD_PARAMS = {
 }
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
 
 
 @pytest.fixture
@@ -54,14 +50,6 @@ def staff_dashboard_client(project, django_user_model):
         return response
 
     return get
-
-
-def _report_data(payload, report_key):
-    for section in payload["sections"]:
-        for item in section["reports"]:
-            if item["report"]["key"] == report_key:
-                return item["data"]
-    raise AssertionError(f"report {report_key!r} not found in dashboard payload")
 
 
 def _contact_center_call_events(project):
@@ -103,8 +91,8 @@ async def test_pm_overview_full_mock_ingest_http_mcp_and_kpi_oracle(
     mcp_payload = result.structured_content
     assert http_payload == mcp_payload
 
-    total_calls = _report_data(http_payload, "total_calls")
-    active_accounts = _report_data(http_payload, "active_accounts")
+    total_calls = report_data(http_payload, "total_calls")
+    active_accounts = report_data(http_payload, "active_accounts")
     expected_total = await sync_to_async(oracle_total_calls)(project)
     expected_accounts = await sync_to_async(oracle_active_accounts)(project)
 

@@ -13,14 +13,10 @@ from analytics_platform.semantics.models import (
     ReportType,
     SemanticDefinitionStatus,
 )
-from analytics_platform.semantics.publish_validation import (
-    validate_dashboard_references,
-    validate_report_references,
-)
+from analytics_platform.semantics.publish_validation import validate_dashboard_references
 from analytics_platform.semantics.reporting_contracts import (
     ReportConfigurationError,
     validate_dashboard_layout,
-    validate_report_configuration,
 )
 from analytics_platform.semantics.services import (
     resolve_audience,
@@ -209,13 +205,6 @@ def prepare_pm_dashboard(project, template: PMTemplate):
     }
     preview_report_keys = {report["key"] for report in reports}
     for report in reports:
-        validate_report_configuration(report["report_type"], report["configuration"])
-        validate_report_references(
-            project,
-            product_key=product,
-            report_type=report["report_type"],
-            configuration=report["configuration"],
-        )
         ReportDefinition(
             project=project,
             product_key=product,
@@ -224,6 +213,7 @@ def prepare_pm_dashboard(project, template: PMTemplate):
         ).full_clean(validate_unique=False, validate_constraints=False)
     try:
         validate_dashboard_layout(dashboard["layout"])
+        # The reports are not saved yet, so DashboardDefinition.clean() cannot find them.
         validate_dashboard_references(
             project,
             product_key=product,

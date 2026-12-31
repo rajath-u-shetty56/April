@@ -1,18 +1,13 @@
 from django.shortcuts import get_object_or_404
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
 from analytics_platform.catalog.models import Workspace
 from analytics_platform.catalog.serializers import (
     ProjectSerializer,
     WorkspaceSerializer,
 )
-
-
-class StaffAPIView(APIView):
-    permission_classes = [IsAdminUser]
+from analytics_platform.common.views import StaffAPIView
 
 
 class WorkspaceListCreateView(StaffAPIView):

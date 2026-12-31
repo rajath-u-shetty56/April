@@ -1,4 +1,7 @@
 from django.db import models
+from django.utils import timezone
+
+OBSERVATION_FIELDS = ("observed_non_null_types", "nullable", "first_seen_at", "last_seen_at")
 
 
 def observed_non_null_type(value: object) -> str | None:
@@ -23,54 +26,64 @@ def observe_properties(
     properties: dict[str, object],
     occurred_at,
 ) -> None:
-    """Merge type and timestamp observations without retaining property values."""
-    for property_name, value in sorted(properties.items()):
-        if not isinstance(property_name, str):
-            continue
-        property_type = observed_non_null_type(value)
-        property_name_hash = model.hash_property_name(property_name)
-        definition, _ = model.objects.get_or_create(
-            **scope,
-            property_name_hash=property_name_hash,
-            defaults={
-                "property_name": property_name,
-                "observed_non_null_types": [property_type] if property_type else [],
-                "nullable": value is None,
-                "first_seen_at": occurred_at,
-                "last_seen_at": occurred_at,
-            },
-        )
-        if definition.property_name != property_name:
-            raise RuntimeError("Property name hash collision")
-        definition = model.objects.select_for_update().get(pk=definition.pk)
+    """Merge type and timestamp observations without retaining property values.
 
-        observed_types = set(definition.observed_non_null_types)
-        if property_type is not None:
-            observed_types.add(property_type)
-        merged_types = sorted(observed_types)
-        first_seen_at = (
-            occurred_at
-            if definition.first_seen_at is None
-            else min(definition.first_seen_at, occurred_at)
-        )
-        last_seen_at = (
-            occurred_at
-            if definition.last_seen_at is None
-            else max(definition.last_seen_at, occurred_at)
-        )
-        nullable = definition.nullable or value is None
-        changed_fields = []
-        if merged_types != definition.observed_non_null_types:
-            definition.observed_non_null_types = merged_types
-            changed_fields.append("observed_non_null_types")
-        if nullable != definition.nullable:
-            definition.nullable = nullable
-            changed_fields.append("nullable")
-        if first_seen_at != definition.first_seen_at:
-            definition.first_seen_at = first_seen_at
-            changed_fields.append("first_seen_at")
-        if last_seen_at != definition.last_seen_at:
-            definition.last_seen_at = last_seen_at
-            changed_fields.append("last_seen_at")
-        if changed_fields:
-            definition.save(update_fields=(*changed_fields, "updated_at"))
+    Observations only ever widen, so an unlocked read can safely decide that nothing changed.
+    Rows that do change are locked together, in one order, and merged again before saving.
+    """
+    observed = {
+        model.hash_property_name(name): (name, value)
+        for name, value in sorted(properties.items())
+        if isinstance(name, str)
+    }
+    known = {
+        definition.property_name_hash: definition
+        for definition in model.objects.filter(**scope, property_name_hash__in=observed)
+    }
+    changed_hashes = []
+    for name_hash, (name, value) in observed.items():
+        definition = known.get(name_hash)
+        if definition is None:
+            property_type = observed_non_null_type(value)
+            definition, created = model.objects.get_or_create(
+                **scope,
+                property_name_hash=name_hash,
+                defaults={
+                    "property_name": name,
+                    "observed_non_null_types": [property_type] if property_type else [],
+                    "nullable": value is None,
+                    "first_seen_at": occurred_at,
+                    "last_seen_at": occurred_at,
+                },
+            )
+            if created:
+                continue
+        if definition.property_name != name:
+            raise RuntimeError("Property name hash collision")
+        if _merge_observation(definition, value, occurred_at):
+            changed_hashes.append(name_hash)
+    if not changed_hashes:
+        return
+
+    locked = list(
+        model.objects.select_for_update()
+        .filter(**scope, property_name_hash__in=changed_hashes)
+        .order_by("pk")
+    )
+    now = timezone.now()
+    for definition in locked:
+        _merge_observation(definition, observed[definition.property_name_hash][1], occurred_at)
+        definition.updated_at = now
+    model.objects.bulk_update(locked, (*OBSERVATION_FIELDS, "updated_at"))
+
+
+def _merge_observation(definition, value, occurred_at) -> bool:
+    before = [getattr(definition, field) for field in OBSERVATION_FIELDS]
+    types = set(definition.observed_non_null_types)
+    if (property_type := observed_non_null_type(value)) is not None:
+        types.add(property_type)
+    definition.observed_non_null_types = sorted(types)
+    definition.nullable = definition.nullable or value is None
+    definition.first_seen_at = min(definition.first_seen_at or occurred_at, occurred_at)
+    definition.last_seen_at = max(definition.last_seen_at or occurred_at, occurred_at)
+    return before != [getattr(definition, field) for field in OBSERVATION_FIELDS]

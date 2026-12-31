@@ -4,13 +4,12 @@ from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 
 from analytics_platform.catalog.models import Project
-from analytics_platform.semantics.conditions import validate_condition
 from analytics_platform.semantics.models import (
     AudienceDefinition,
     BehaviorDefinition,
     FeatureDefinition,
-    SemanticDefinitionStatus,
 )
+from analytics_platform.semantics.publish_validation import publish_definition
 
 PRODUCT_KEY = "contact_center"
 
@@ -126,46 +125,34 @@ class Command(BaseCommand):
         }
 
         for key, spec in behavior_specs.items():
-            validate_condition(spec["condition"])
-            behavior, _ = BehaviorDefinition.objects.update_or_create(
+            behaviors[key] = publish_definition(
+                BehaviorDefinition,
                 project=project,
                 product_key=PRODUCT_KEY,
                 key=key,
-                defaults={
-                    "name": spec["name"],
-                    "description": "",
-                    "status": SemanticDefinitionStatus.PUBLISHED,
-                    "condition": spec["condition"],
-                },
+                name=spec["name"],
+                condition=spec["condition"],
             )
-            behaviors[key] = behavior
 
         for key, spec in AUDIENCES.items():
-            validate_condition(spec["condition"])
-            AudienceDefinition.objects.update_or_create(
+            publish_definition(
+                AudienceDefinition,
                 project=project,
                 product_key=PRODUCT_KEY,
                 key=key,
-                defaults={
-                    "name": spec["name"],
-                    "description": "",
-                    "status": SemanticDefinitionStatus.PUBLISHED,
-                    "object_type": "account",
-                    "condition": spec["condition"],
-                },
+                name=spec["name"],
+                object_type="account",
+                condition=spec["condition"],
             )
 
         for key, (name, behavior_key) in FEATURES.items():
-            FeatureDefinition.objects.update_or_create(
+            publish_definition(
+                FeatureDefinition,
                 project=project,
                 product_key=PRODUCT_KEY,
                 key=key,
-                defaults={
-                    "name": name,
-                    "description": "",
-                    "status": SemanticDefinitionStatus.PUBLISHED,
-                    "behavior": behaviors[behavior_key],
-                },
+                name=name,
+                behavior=behaviors[behavior_key],
             )
 
         self.stdout.write(

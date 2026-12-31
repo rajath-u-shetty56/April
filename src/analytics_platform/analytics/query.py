@@ -25,12 +25,21 @@ from django.db.models.expressions import BaseExpression
 from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.db.models.functions import Cast, Coalesce, JSONObject, TruncDay, TruncMonth, TruncWeek
 
+from analytics_platform.analytics.arguments import (
+    choice,
+    label,
+    mapping,
+    nonblank,
+    reject_extra_keys,
+)
 from analytics_platform.analytics.comparisons import QuerySnapshot, compare_snapshots
 from analytics_platform.analytics.contracts import (
+    MAX_ANALYSIS_GROUPS,
     AnalyticsInputError,
     BoundedList,
     Scope,
     TimeRange,
+    iso_utc,
     validate_limit,
 )
 from analytics_platform.catalog.models import Project
@@ -41,17 +50,23 @@ from analytics_platform.event_catalog.models import (
     EventPropertyDefinition,
     PropertyDefinitionStatus,
 )
-from analytics_platform.events.models import Event
+from analytics_platform.events.models import GROUP_IDENTIFY_EVENT, Event
 
 MAX_FILTERS = 20
 MAX_DIMENSIONS = 4
 MAX_AGGREGATIONS = 8
-MAX_COMPARISON_GROUPS = 20_000
+MAX_COMPARISON_GROUPS = MAX_ANALYSIS_GROUPS
 MAX_MATCHING_EVENT_ROWS = 100_000
 MAX_FILTER_VALUES = 100
-RESERVED_PROFILE_EVENT = "$groupidentify"
 FILTER_OPERATORS = frozenset({"eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "exists"})
 PROPERTY_RANGE_OPERATORS = frozenset({"gt", "gte", "lt", "lte"})
+PROPERTY_FIELDS = ("event", "product", "property_name")
+NUMERIC_AGGREGATIONS = {
+    "sum_property": Sum,
+    "avg_property": Avg,
+    "min_property": Min,
+    "max_property": Max,
+}
 VISIBLE_DEFINITION_STATUSES = (EventDefinitionStatus.VISIBLE, EventDefinitionStatus.VERIFIED)
 VISIBLE_PROPERTY_STATUSES = (PropertyDefinitionStatus.VISIBLE, PropertyDefinitionStatus.VERIFIED)
 
@@ -62,6 +77,7 @@ class Dimension:
     alias: str
     expression: BaseExpression
     prerequisites: tuple[tuple[str, BaseExpression], ...] = ()
+    property_reference: PropertyReference | None = None
 
 
 @dataclass(frozen=True)
@@ -70,6 +86,7 @@ class Aggregation:
     alias: str
     expression: BaseExpression
     empty_value: object
+    property_reference: PropertyReference | None = None
 
 
 @dataclass(frozen=True)
@@ -204,123 +221,106 @@ def _compile_query(
         raise AnalyticsInputError("at least one aggregation is required")
     limit = validate_limit(limit)
 
-    references: dict[tuple[str, str | None, str | None], PropertyReference] = {}
-    compiled_filters = []
-    for index, raw_filter in enumerate(filters):
-        item = _mapping(raw_filter, f"filters[{index}]")
-        field = _choice(
-            item.get("field"),
-            {"event", "product", "distinct_id", "group_key", "property"},
-            "filter field",
-        )
-        operator = _choice(item.get("operator"), FILTER_OPERATORS, "filter operator")
-        allowed = {"field", "operator", "value"}
-        if field == "group_key":
-            allowed.add("group_type")
-        if field == "property":
-            allowed.update(("event", "product", "property_name"))
-        _reject_extra_keys(item, allowed, f"filters[{index}]")
-        if operator != "exists" and "value" not in item:
-            raise AnalyticsInputError(f"filters[{index}].value is required")
-        if operator == "exists" and "value" in item:
-            raise AnalyticsInputError(f"filters[{index}] must omit value for exists")
-        if field == "property":
-            reference = _resolve_property(
-                project,
-                event=item.get("event"),
-                product=item.get("product"),
-                property_name=item.get("property_name"),
-            )
-            references[
-                (
-                    reference.property_name,
-                    reference.requested_event,
-                    reference.requested_product,
-                )
-            ] = reference
-            _validate_property_operator(reference, operator, item.get("value"))
-            compiled_filters.append(
-                {
-                    "field": field,
-                    "operator": operator,
-                    "value": item.get("value"),
-                    "property_reference": reference,
-                    "property_name": reference.property_name,
-                }
-            )
-        elif field == "group_key":
-            group_type = _nonblank(item.get("group_type"), f"filters[{index}].group_type")
-            _validate_simple_operator(operator, item.get("value"), index)
-            compiled_filters.append(
-                {
-                    "field": field,
-                    "operator": operator,
-                    "value": item.get("value"),
-                    "group_type": group_type,
-                }
-            )
-        else:
-            if operator not in {"eq", "ne", "in", "not_in", "exists"}:
-                raise AnalyticsInputError(f"{operator} is not supported for {field} filters")
-            _validate_simple_operator(operator, item.get("value"), index)
-            if field in {"event", "product"} and operator != "exists":
-                _validate_catalog_selector(project, field, operator, item.get("value"), index)
-            compiled_filters.append(
-                {"field": field, "operator": operator, "value": item.get("value")}
-            )
+    compiled_filters = [_compile_filter(project, item, i) for i, item in enumerate(filters)]
+    dimensions = [_compile_dimension(project, item, i) for i, item in enumerate(group_by)]
+    measures = [_compile_aggregation(project, item, i) for i, item in enumerate(aggregations)]
+    labels = [item.label for item in (*dimensions, *measures)]
+    if len(set(labels)) != len(labels):
+        raise AnalyticsInputError("dimension and aggregation labels must be unique")
 
-    dimensions = []
-    labels = set()
-    for index, raw_dimension in enumerate(group_by):
-        item = _mapping(raw_dimension, f"group_by[{index}]")
-        kind = _choice(
-            item.get("kind"),
-            {"event", "product", "group_key", "property", "day", "week", "month"},
-            "dimension kind",
-        )
-        label = _label(item.get("label"), f"group_by[{index}].label")
-        if label in labels:
-            raise AnalyticsInputError("dimension and aggregation labels must be unique")
-        labels.add(label)
-        alias = f"_aq_dimension_{index}"
-        if kind == "event":
-            _reject_extra_keys(item, {"kind", "label"}, f"group_by[{index}]")
-            expression = F("event")
-        elif kind == "product":
-            _reject_extra_keys(item, {"kind", "label"}, f"group_by[{index}]")
-            expression = KeyTextTransform("product", "properties")
-        elif kind == "group_key":
-            _reject_extra_keys(item, {"kind", "label", "group_type"}, f"group_by[{index}]")
-            group_type = _nonblank(item.get("group_type"), f"group_by[{index}].group_type")
-            expression = KeyTextTransform(group_type, "groups")
-        elif kind == "property":
-            _reject_extra_keys(
-                item,
-                {"kind", "label", "event", "product", "property_name"},
-                f"group_by[{index}]",
-            )
-            reference = _resolve_property(
-                project,
-                event=item.get("event"),
-                product=item.get("product"),
-                property_name=item.get("property_name"),
-            )
-            references[
-                (
-                    reference.property_name,
-                    reference.requested_event,
-                    reference.requested_product,
-                )
-            ] = reference
-            _require_scalar_property(reference, "property dimensions")
-            index_alias = f"_aq_property_text_{index}"
-            prerequisites = (
-                (index_alias, KeyTextTransform(reference.property_name, "properties")),
-            )
-            present = Q(properties__has_key=reference.property_name)
-            is_null = Q(**{f"{index_alias}__isnull": True})
-            expression = Case(
-                When(condition=present & is_null, then=JSONObject(kind=Value("null"))),
+    # A property filter or dimension limits the query to events that define the property.
+    # A property aggregation limits only itself, so it cannot change the other aggregations.
+    narrowing = _unique_references(
+        [item.get("property_reference") for item in compiled_filters]
+        + [item.property_reference for item in dimensions]
+    )
+    definition_scopes = {
+        (population.event, population.product)
+        for reference in narrowing
+        for population in reference.populations
+    } or None
+    selectors = [item for item in compiled_filters if item["field"] in {"event", "product"}]
+    if selectors:
+        selected = _visible_selector_scopes(project, selectors)
+        definition_scopes = selected & definition_scopes if definition_scopes else selected
+    return CompiledQuery(
+        filters=tuple(compiled_filters),
+        dimensions=tuple(dimensions),
+        aggregations=tuple(measures),
+        property_references=_unique_references(
+            [*narrowing, *(item.property_reference for item in measures)]
+        ),
+        definition_scopes=(
+            tuple(sorted(definition_scopes)) if definition_scopes is not None else None
+        ),
+        limit=limit,
+    )
+
+
+def _unique_references(references) -> tuple[PropertyReference, ...]:
+    return tuple(dict.fromkeys(item for item in references if item is not None))
+
+
+def _compile_filter(project, raw_filter, index) -> dict[str, object]:
+    name = f"filters[{index}]"
+    item = mapping(raw_filter, name)
+    field = choice(
+        item.get("field"),
+        {"event", "product", "distinct_id", "group_key", "property"},
+        "filter field",
+    )
+    operator = choice(item.get("operator"), FILTER_OPERATORS, "filter operator")
+    allowed = {"field", "operator", "value"}
+    if field == "group_key":
+        allowed.add("group_type")
+    if field == "property":
+        allowed.update(("event", "product", "property_name"))
+    reject_extra_keys(item, allowed, name)
+    if operator != "exists" and "value" not in item:
+        raise AnalyticsInputError(f"{name}.value is required")
+    if operator == "exists" and "value" in item:
+        raise AnalyticsInputError(f"{name} must omit value for exists")
+    value = item.get("value")
+    compiled = {"field": field, "operator": operator, "value": value}
+    if field == "property":
+        reference = _property_reference(project, item)
+        _validate_property_operator(reference, operator, value)
+        return {**compiled, "property_reference": reference}
+    if field == "group_key":
+        compiled["group_type"] = nonblank(item.get("group_type"), f"{name}.group_type")
+    elif operator in PROPERTY_RANGE_OPERATORS:
+        raise AnalyticsInputError(f"{operator} is not supported for {field} filters")
+    _validate_simple_operator(operator, value, index)
+    if field in {"event", "product"} and operator != "exists":
+        _validate_catalog_selector(project, field, operator, value, index)
+    return compiled
+
+
+def _compile_dimension(project, raw_dimension, index) -> Dimension:
+    name = f"group_by[{index}]"
+    item = mapping(raw_dimension, name)
+    kind = choice(
+        item.get("kind"),
+        {"event", "product", "group_key", "property", "day", "week", "month"},
+        "dimension kind",
+    )
+    dimension_label = label(item.get("label"), f"{name}.label")
+    alias = f"_aq_dimension_{index}"
+    if kind == "property":
+        reject_extra_keys(item, {"kind", "label", *PROPERTY_FIELDS}, name)
+        reference = _property_reference(project, item)
+        _require_scalar_property(reference, "property dimensions")
+        text_alias = f"_aq_property_text_{index}"
+        present = Q(properties__has_key=reference.property_name)
+        return Dimension(
+            label=dimension_label,
+            alias=alias,
+            prerequisites=((text_alias, KeyTextTransform(reference.property_name, "properties")),),
+            expression=Case(
+                When(
+                    condition=present & Q(**{f"{text_alias}__isnull": True}),
+                    then=JSONObject(kind=Value("null")),
+                ),
                 When(
                     condition=present,
                     then=JSONObject(
@@ -330,124 +330,76 @@ def _compile_query(
                 ),
                 default=JSONObject(kind=Value("missing")),
                 output_field=JSONField(),
-            )
-        else:
-            _reject_extra_keys(item, {"kind", "label"}, f"group_by[{index}]")
-            expression = {
-                "day": TruncDay("timestamp", tzinfo=UTC),
-                "week": TruncWeek("timestamp", tzinfo=UTC),
-                "month": TruncMonth("timestamp", tzinfo=UTC),
-            }[kind]
-        dimensions.append(
-            Dimension(
-                label=label,
-                alias=alias,
-                expression=expression,
-                prerequisites=prerequisites if kind == "property" else (),
-            )
+            ),
+            property_reference=reference,
         )
+    if kind == "group_key":
+        reject_extra_keys(item, {"kind", "label", "group_type"}, name)
+        group_type = nonblank(item.get("group_type"), f"{name}.group_type")
+        return Dimension(dimension_label, alias, KeyTextTransform(group_type, "groups"))
+    reject_extra_keys(item, {"kind", "label"}, name)
+    expression = {
+        "event": F("event"),
+        "product": KeyTextTransform("product", "properties"),
+        "day": TruncDay("timestamp", tzinfo=UTC),
+        "week": TruncWeek("timestamp", tzinfo=UTC),
+        "month": TruncMonth("timestamp", tzinfo=UTC),
+    }[kind]
+    return Dimension(dimension_label, alias, expression)
 
-    aggregations_compiled = []
-    for index, raw_aggregation in enumerate(aggregations):
-        item = _mapping(raw_aggregation, f"aggregations[{index}]")
-        kind = _choice(
-            item.get("kind"),
-            {
-                "event_count",
-                "distinct_id_count",
-                "distinct_group_count",
-                "count_property",
-                "sum_property",
-                "avg_property",
-                "min_property",
-                "max_property",
-            },
-            "aggregation kind",
-        )
-        label = _label(item.get("label"), f"aggregations[{index}].label")
-        if label in labels:
-            raise AnalyticsInputError("dimension and aggregation labels must be unique")
-        labels.add(label)
-        alias = f"_aq_aggregation_{index}"
-        if kind == "event_count":
-            _reject_extra_keys(item, {"kind", "label"}, f"aggregations[{index}]")
-            expression = Count("id")
-            empty_value = 0
-        elif kind == "distinct_id_count":
-            _reject_extra_keys(item, {"kind", "label"}, f"aggregations[{index}]")
-            expression = Count("distinct_id", distinct=True)
-            empty_value = 0
-        elif kind == "distinct_group_count":
-            _reject_extra_keys(item, {"kind", "label", "group_type"}, f"aggregations[{index}]")
-            group_type = _nonblank(item.get("group_type"), f"aggregations[{index}].group_type")
-            expression = Count(KeyTextTransform(group_type, "groups"), distinct=True)
-            empty_value = 0
-        else:
-            _reject_extra_keys(
-                item,
-                {"kind", "label", "event", "product", "property_name"},
-                f"aggregations[{index}]",
-            )
-            reference = _resolve_property(
-                project,
-                event=item.get("event"),
-                product=item.get("product"),
-                property_name=item.get("property_name"),
-            )
-            references[
-                (
-                    reference.property_name,
-                    reference.requested_event,
-                    reference.requested_product,
-                )
-            ] = reference
-            property_expression = KeyTextTransform(reference.property_name, "properties")
-            property_scope = _property_scope_query(reference)
-            if kind == "count_property":
-                expression = Count(property_expression, filter=property_scope)
-                empty_value = 0
-            else:
-                _require_numeric_property(reference, kind)
-                numeric_value = Cast(property_expression, FloatField())
-                expression = {
-                    "sum_property": Sum,
-                    "avg_property": Avg,
-                    "min_property": Min,
-                    "max_property": Max,
-                }[kind](numeric_value, filter=property_scope)
-                empty_value = 0 if kind == "sum_property" else None
-        aggregations_compiled.append(
-            Aggregation(
-                label=label,
-                alias=alias,
-                expression=expression,
-                empty_value=empty_value,
-            )
-        )
 
-    property_scopes = {
-        (population.event, population.product)
-        for reference in references.values()
-        for population in reference.populations
-    }
-    selector_conditions = [
-        condition for condition in compiled_filters if condition["field"] in {"event", "product"}
-    ]
-    definition_scopes = property_scopes or None
-    if selector_conditions:
-        selector_scopes = _visible_selector_scopes(project, selector_conditions)
-        definition_scopes = (
-            selector_scopes if definition_scopes is None else definition_scopes & selector_scopes
+def _compile_aggregation(project, raw_aggregation, index) -> Aggregation:
+    name = f"aggregations[{index}]"
+    item = mapping(raw_aggregation, name)
+    kind = choice(
+        item.get("kind"),
+        {
+            "event_count",
+            "distinct_id_count",
+            "distinct_group_count",
+            "count_property",
+            *NUMERIC_AGGREGATIONS,
+        },
+        "aggregation kind",
+    )
+    aggregation_label = label(item.get("label"), f"{name}.label")
+    alias = f"_aq_aggregation_{index}"
+    if kind in {"event_count", "distinct_id_count"}:
+        reject_extra_keys(item, {"kind", "label"}, name)
+        expression = Count("id") if kind == "event_count" else Count("distinct_id", distinct=True)
+        return Aggregation(aggregation_label, alias, expression, empty_value=0)
+    if kind == "distinct_group_count":
+        reject_extra_keys(item, {"kind", "label", "group_type"}, name)
+        group_type = nonblank(item.get("group_type"), f"{name}.group_type")
+        expression = Count(KeyTextTransform(group_type, "groups"), distinct=True)
+        return Aggregation(aggregation_label, alias, expression, empty_value=0)
+
+    reject_extra_keys(item, {"kind", "label", *PROPERTY_FIELDS}, name)
+    reference = _property_reference(project, item)
+    property_text = KeyTextTransform(reference.property_name, "properties")
+    property_scope = _property_scope_query(reference)
+    if kind == "count_property":
+        expression = Count(property_text, filter=property_scope)
+    else:
+        _require_numeric_property(reference, kind)
+        expression = NUMERIC_AGGREGATIONS[kind](
+            Cast(property_text, FloatField()), filter=property_scope
         )
-    return CompiledQuery(
-        filters=tuple(compiled_filters),
-        dimensions=tuple(dimensions),
-        aggregations=tuple(aggregations_compiled),
-        property_references=tuple(references.values()),
-        definition_scopes=(
-            tuple(sorted(definition_scopes)) if definition_scopes is not None else None
-        ),
-        limit=limit,
+    return Aggregation(
+        aggregation_label,
+        alias,
+        expression,
+        empty_value=0 if kind in {"count_property", "sum_property"} else None,
+        property_reference=reference,
+    )
+
+
+def _property_reference(project, item) -> PropertyReference:
+    return _resolve_property(
+        project,
+        event=item.get("event"),
+        product=item.get("product"),
+        property_name=item.get("property_name"),
     )
 
 
@@ -494,87 +446,75 @@ def _run_snapshot(
     )
 
 
-def _filtered_event_queryset(project: Project, period: TimeRange, compiled: CompiledQuery):
-    query = Event.objects.filter(
-        project=project,
-        timestamp__gte=period.start,
-        timestamp__lt=period.end,
-    ).exclude(event=RESERVED_PROFILE_EVENT)
-    if compiled.definition_scopes is not None:
-        query = query.alias(
+def _scoped_events(project: Project, period: TimeRange) -> QuerySet:
+    return (
+        Event.objects.filter(
+            project=project,
+            timestamp__gte=period.start,
+            timestamp__lt=period.end,
+        )
+        .exclude(event=GROUP_IDENTIFY_EVENT)
+        .alias(
             _aq_scope_product=Coalesce(
                 KeyTextTransform("product", "properties"),
                 Value("", output_field=TextField()),
                 output_field=TextField(),
             )
         )
-        scope_query = Q()
-        for event_name, product in compiled.definition_scopes:
-            scope_query |= Q(event=event_name, _aq_scope_product=product)
-        query = query.filter(scope_query)
+    )
 
-    for index, condition in enumerate(compiled.filters):
+
+def _filtered_event_queryset(project: Project, period: TimeRange, compiled: CompiledQuery):
+    query = _scoped_events(project, period)
+    if compiled.definition_scopes is not None:
+        query = query.filter(_definition_scope_query(compiled.definition_scopes))
+    return _apply_filters(query, compiled.filters)
+
+
+def _apply_filters(query: QuerySet, conditions: Sequence[Mapping[str, object]]) -> QuerySet:
+    for index, condition in enumerate(conditions):
         field = condition["field"]
-        operator = condition["operator"]
-        value = condition.get("value")
-        if field == "event":
-            expression = F("event")
+        reference = condition.get("property_reference")
+        if reference is not None:
+            expression = KeyTransform(reference.property_name, "properties")
+        elif field == "product" and condition["operator"] in {"eq", "in"}:
+            # The catalog lists events without a product under an empty product key.
+            expression = F("_aq_scope_product")
         elif field == "product":
             expression = KeyTextTransform("product", "properties")
-        elif field == "distinct_id":
-            expression = F("distinct_id")
         elif field == "group_key":
-            expression = KeyTextTransform(str(condition["group_type"]), "groups")
+            expression = KeyTextTransform(condition["group_type"], "groups")
         else:
-            expression = KeyTransform(str(condition["property_name"]), "properties")
+            expression = F(field)
         alias = f"_aq_filter_{index}"
-        query = query.alias(**{alias: expression})
-        if field == "property":
-            reference = condition["property_reference"]
-            scoped_match = Q()
-            for population in reference.populations:
-                scope_condition = Q(event=population.event, _aq_scope_product=population.product)
-                present_condition = Q(properties__has_key=reference.property_name)
-                if operator == "exists":
-                    value_condition = Q()
-                elif operator in {"ne", "not_in"}:
-                    value_condition = Q(**{f"{alias}__isnull": False})
-                    lookup = "in" if operator == "not_in" else "exact"
-                    excluded = Q(**{f"{alias}__{lookup}" if lookup == "in" else alias: value})
-                    value_condition &= ~excluded
-                else:
-                    lookup = {
-                        "eq": "exact",
-                        "in": "in",
-                        "gt": "gt",
-                        "gte": "gte",
-                        "lt": "lt",
-                        "lte": "lte",
-                    }[operator]
-                    value_condition = Q(**{f"{alias}__{lookup}": value})
-                scoped_match |= scope_condition & present_condition & value_condition
-            query = query.filter(scoped_match)
-            continue
-        if operator == "exists":
-            if field == "property":
-                query = query.filter(properties__has_key=condition["property_name"])
-            else:
-                query = query.filter(**{f"{alias}__isnull": False})
-        elif operator in {"ne", "not_in"}:
-            query = query.filter(**{f"{alias}__isnull": False})
-            lookup = "in" if operator == "not_in" else "exact"
-            query = query.exclude(**{f"{alias}__{lookup}" if lookup == "in" else alias: value})
-        else:
-            lookup = {
-                "eq": "exact",
-                "in": "in",
-                "gt": "gt",
-                "gte": "gte",
-                "lt": "lt",
-                "lte": "lte",
-            }[operator]
-            query = query.filter(**{f"{alias}__{lookup}": value})
+        matches = _value_query(alias, condition["operator"], condition["value"])
+        if reference is not None:
+            present = Q(properties__has_key=reference.property_name)
+            if condition["operator"] in PROPERTY_RANGE_OPERATORS:
+                # JSON null sorts below every other value; only its text form is SQL NULL.
+                text_alias = f"_aq_filter_text_{index}"
+                query = query.alias(
+                    **{text_alias: KeyTextTransform(reference.property_name, "properties")}
+                )
+                present &= Q(**{f"{text_alias}__isnull": False})
+            matches = (
+                _property_scope_query(reference)
+                & present
+                & (Q() if condition["operator"] == "exists" else matches)
+            )
+        query = query.alias(**{alias: expression}).filter(matches)
     return query
+
+
+def _value_query(alias: str, operator: str, value: object) -> Q:
+    present = Q(**{f"{alias}__isnull": False})
+    if operator == "exists":
+        return present
+    if operator in {"ne", "not_in"}:
+        lookup = "in" if operator == "not_in" else "exact"
+        return present & ~Q(**{f"{alias}__{lookup}": value})
+    lookup = "exact" if operator == "eq" else operator
+    return Q(**{f"{alias}__{lookup}": value})
 
 
 def query_group_buckets(
@@ -676,8 +616,8 @@ def _bounded_event_rows(query, maximum_rows):
             f"event-time analysis is limited to {maximum_rows} matching events; add filters"
         )
     return tuple(
-        query.order_by("timestamp", "uuid").values(
-            "uuid", "timestamp", "distinct_id", "groups", "event", "properties"
+        query.order_by("timestamp", "received_at", "uuid").values(
+            "uuid", "timestamp", "received_at", "distinct_id", "groups", "event", "properties"
         )
     )
 
@@ -697,10 +637,10 @@ def _format_row(dimensions, aggregate_values, compiled):
 
 
 def _resolve_property(project, *, event, product, property_name):
-    event = _nonblank(event, "property event")
+    event = nonblank(event, "property event")
     if product is not None and (not isinstance(product, str) or (product and not product.strip())):
         raise AnalyticsInputError("property product must be a string")
-    property_name = _nonblank(property_name, "property name")
+    property_name = nonblank(property_name, "property name")
     definitions = EventDefinition.objects.filter(
         project=project,
         status__in=VISIBLE_DEFINITION_STATUSES,
@@ -733,8 +673,6 @@ def _resolve_property(project, *, event, product, property_name):
         )
         for prop in matches
     )
-    if any(prop.status == PropertyDefinitionStatus.HIDDEN for prop in matches):
-        raise AnalyticsInputError(f"event property {property_name!r} is hidden")
     return PropertyReference(
         property_name=property_name,
         requested_event=event,
@@ -801,9 +739,15 @@ def _require_scalar_property(reference, usage):
 
 
 def _property_scope_query(reference):
-    scope = Q()
-    for population in reference.populations:
-        scope |= Q(event=population.event, _aq_scope_product=population.product)
+    return _definition_scope_query(
+        (population.event, population.product) for population in reference.populations
+    )
+
+
+def _definition_scope_query(definitions) -> Q:
+    scope = Q(pk__in=[])
+    for event_name, product in definitions:
+        scope |= Q(event=event_name, _aq_scope_product=product)
     return scope
 
 
@@ -873,96 +817,42 @@ def _visible_selector_scopes(project, conditions):
 
 
 def _property_coverage(project, period, compiled):
-    coverage_rows = []
+    rows = {}
+    event_filters = [item for item in compiled.filters if item["field"] != "property"]
+    matched_events = _filtered_event_queryset(project, period, compiled)
     for reference in compiled.property_references:
+        name = reference.property_name
+        present = Q(properties__has_key=name)
         for population in reference.populations:
-            base_query = (
-                Event.objects.filter(
-                    project=project,
-                    event=population.event,
-                    timestamp__gte=period.start,
-                    timestamp__lt=period.end,
+            key = (population.event, population.product, name)
+            if key in rows:
+                continue
+            definition = _definition_scope_query([key[:2]])
+            counts = (
+                _apply_filters(_scoped_events(project, period), event_filters)
+                .filter(definition)
+                .alias(_aq_property_text=KeyTextTransform(name, "properties"))
+                .aggregate(
+                    base=Count("id"),
+                    present=Count("id", filter=present),
+                    # Text extraction maps JSON null to SQL NULL, so a present key without
+                    # text is an explicit null rather than a missing property.
+                    null=Count("id", filter=present & Q(_aq_property_text__isnull=True)),
                 )
-                .alias(
-                    _aq_coverage_product=Coalesce(
-                        KeyTextTransform("product", "properties"),
-                        Value("", output_field=TextField()),
-                        output_field=TextField(),
-                    ),
-                    _aq_null_value=KeyTextTransform(reference.property_name, "properties"),
-                )
-                .filter(_aq_coverage_product=population.product)
             )
-            property_key = reference.property_name
-            for condition in compiled.filters:
-                if condition["field"] == "property":
-                    continue
-                base_query = _apply_non_property_filter(base_query, condition, 0)
-            coverage = base_query.aggregate(
-                base_event_count=Count("id"),
-                property_present_count=Count("id", filter=Q(properties__has_key=property_key)),
-                explicit_null_count=Count(
-                    "id",
-                    filter=Q(properties__has_key=property_key) & Q(_aq_null_value__isnull=True),
-                ),
-            )
-            # Keep JSON null distinct from a missing key: the key-existence predicate
-            # distinguishes them while text extraction maps JSON null to SQL NULL.
-            matched_query = _filtered_event_queryset(project, period, compiled).filter(
-                event=population.event,
-                _aq_scope_product=population.product,
-            )
-            base_count = coverage["base_event_count"] or 0
-            present_count = coverage["property_present_count"] or 0
-            null_count = coverage["explicit_null_count"] or 0
-            coverage_rows.append(
-                {
-                    "event": population.event,
-                    "product": population.product,
-                    "property_name": property_key,
-                    "base_event_count": base_count,
-                    "property_present_count": present_count,
-                    "explicit_null_count": null_count,
-                    "missing_property_count": base_count - present_count,
-                    "matched_count": matched_query.count(),
-                }
-            )
-    unique_rows = {
-        (row["event"], row["product"], row["property_name"]): row for row in coverage_rows
-    }
-    sorted_rows = [unique_rows[key] for key in sorted(unique_rows)]
-    return BoundedList.from_items(sorted_rows, limit=compiled.limit, total_count=len(sorted_rows))
-
-
-def _apply_non_property_filter(query, condition, index):
-    field = condition["field"]
-    operator = condition["operator"]
-    value = condition.get("value")
-    if field == "event":
-        expression = F("event")
-    elif field == "product":
-        expression = KeyTextTransform("product", "properties")
-    elif field == "distinct_id":
-        expression = F("distinct_id")
-    else:
-        expression = KeyTextTransform(str(condition["group_type"]), "groups")
-    alias = f"_aq_coverage_filter_{index}"
-    query = query.alias(**{alias: expression})
-    if operator == "exists":
-        return query.filter(**{f"{alias}__isnull": False})
-    if operator in {"ne", "not_in"}:
-        query = query.filter(**{f"{alias}__isnull": False})
-        lookup = "in" if operator == "not_in" else "exact"
-        return query.exclude(**{f"{alias}__{lookup}" if lookup == "in" else alias: value})
-    lookup = {
-        "eq": "exact",
-        "in": "in",
-        "gt": "gt",
-        "gte": "gte",
-        "lt": "lt",
-        "lte": "lte",
-    }[operator]
-    return query.filter(**{f"{alias}__{lookup}": value})
+            rows[key] = {
+                "event": population.event,
+                "product": population.product,
+                "property_name": name,
+                "base_event_count": counts["base"],
+                "property_present_count": counts["present"],
+                "explicit_null_count": counts["null"],
+                "missing_property_count": counts["base"] - counts["present"],
+                "matched_count": matched_events.filter(definition).count(),
+            }
+    return BoundedList.from_items(
+        [rows[key] for key in sorted(rows)], limit=compiled.limit, total_count=len(rows)
+    )
 
 
 def _bounded_sequence(value, name, maximum):
@@ -973,40 +863,9 @@ def _bounded_sequence(value, name, maximum):
     return value
 
 
-def _mapping(value, name):
-    if not isinstance(value, Mapping):
-        raise AnalyticsInputError(f"{name} must be an object")
-    return dict(value)
-
-
-def _reject_extra_keys(value, allowed, name):
-    extra = set(value) - allowed
-    if extra:
-        raise AnalyticsInputError(f"{name} has unsupported fields")
-
-
-def _choice(value, allowed, name):
-    if not isinstance(value, str) or value not in allowed:
-        raise AnalyticsInputError(f"unsupported {name}")
-    return value
-
-
-def _nonblank(value, name):
-    if not isinstance(value, str) or not value.strip():
-        raise AnalyticsInputError(f"{name} must be a nonblank string")
-    return value
-
-
-def _label(value, name):
-    value = _nonblank(value, name)
-    if len(value) > 64:
-        raise AnalyticsInputError(f"{name} must be at most 64 characters")
-    return value
-
-
 def _json_value(value: Any):
     if isinstance(value, datetime):
-        return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+        return iso_utc(value)
     if isinstance(value, date):
         return value.isoformat()
     return value

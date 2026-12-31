@@ -4,19 +4,30 @@ from bisect import bisect_right
 from collections import defaultdict
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from statistics import median
 from uuid import UUID
 
 from django.db.models import QuerySet
 from django.db.models.fields.json import KeyTransform
 
+from analytics_platform.analytics.arguments import (
+    bounded_text,
+    choice,
+    group_type_name,
+    label,
+    mapping,
+    nonblank,
+    reject_extra_keys,
+)
 from analytics_platform.analytics.comparisons import QuerySnapshot, compare_snapshots
 from analytics_platform.analytics.contracts import (
+    MAX_ANALYSIS_GROUPS,
     AnalyticsInputError,
     BoundedList,
     Scope,
     TimeRange,
+    iso_utc,
     validate_limit,
 )
 from analytics_platform.analytics.query import (
@@ -28,10 +39,9 @@ from analytics_platform.analytics.query import (
 )
 from analytics_platform.catalog.models import Project
 from analytics_platform.common.property_observations import observed_non_null_type
-from analytics_platform.events.models import Event
+from analytics_platform.events.models import GROUP_IDENTIFY_EVENT, Event
 from analytics_platform.group_analytics.models import (
     GROUP_KEY_MAX_LENGTH,
-    GROUP_TYPE_MAX_LENGTH,
     GroupProfile,
     GroupPropertyDefinition,
 )
@@ -43,7 +53,7 @@ HISTORICAL_PROFILE_RELIABILITY = (
 MAX_GROUP_ACTIVITY_RULES = 8
 MAX_FUNNEL_STEPS = 10
 MAX_GROUP_HISTORY_ROWS = 100_000
-MAX_GROUP_STATE_GROUPS = 20_000
+MAX_GROUP_STATE_GROUPS = MAX_ANALYSIS_GROUPS
 
 
 @dataclass(frozen=True)
@@ -71,11 +81,11 @@ class BehaviorStep:
 
 @dataclass(frozen=True)
 class GroupTimeline:
-    keys: tuple[tuple[datetime, UUID], ...]
+    keys: tuple[tuple[datetime, datetime, UUID], ...]
     states: tuple[dict[str, object], ...]
 
-    def state_at(self, timestamp: datetime, event_uuid: UUID) -> dict[str, object]:
-        index = bisect_right(self.keys, (timestamp, event_uuid)) - 1
+    def state_at(self, event: Mapping[str, object]) -> dict[str, object]:
+        index = bisect_right(self.keys, _occurrence_order(event)) - 1
         return self.states[index] if index >= 0 else {}
 
 
@@ -88,7 +98,8 @@ class GroupActivityResult:
     match: str
     activity_rules: tuple[ActivityRule, ...]
     groups: BoundedList[dict[str, object]]
-    all_groups: tuple[dict[str, object], ...]
+    matched_keys: frozenset[str]
+    counts_by_rule: dict[str, dict[str, dict[str, int]]]
     distinct_id_overlap: dict[str, object] | None
 
     def to_dict(self):
@@ -120,7 +131,7 @@ def analyze_group_state(
     group_filters: Sequence[Mapping[str, object]] = (),
     limit: int = 50,
 ):
-    group_type = _group_type(group_type)
+    group_type = group_type_name(group_type)
     state_basis = _state_basis(state_basis)
     limit = validate_limit(limit)
     group_filters = _compile_group_filters(project, group_type, group_filters)
@@ -237,8 +248,10 @@ def compare_group_activity(
         for rule in current.activity_rules
         for metric in ("events", "distinct_ids")
     )
-    current_snapshot = _activity_snapshot(current, limit)
-    baseline_snapshot = _activity_snapshot(baseline, limit)
+    # A group that matches in either window keeps its real counts in both windows.
+    compared_keys = current.matched_keys | baseline.matched_keys
+    current_snapshot = _activity_snapshot(current, compared_keys, limit)
+    baseline_snapshot = _activity_snapshot(baseline, compared_keys, limit)
     comparison = compare_snapshots(
         current_snapshot,
         baseline_snapshot,
@@ -269,7 +282,7 @@ def analyze_group_adoption(
     activity_rule: Mapping[str, object],
     limit: int = 50,
 ):
-    group_type = _group_type(group_type)
+    group_type = group_type_name(group_type)
     state_basis = _state_basis(state_basis)
     compiled_eligibility = _compile_group_filters(project, group_type, eligibility_filters)
     if not compiled_eligibility:
@@ -313,7 +326,7 @@ def analyze_group_adoption(
             if not isinstance(key, str) or key not in eligible:
                 continue
             timeline = timelines.get(key)
-            properties = timeline.state_at(row["timestamp"], row["uuid"]) if timeline else {}
+            properties = timeline.state_at(row) if timeline else {}
             if _matches_group_filters(properties, compiled_eligibility):
                 adopting.add(key)
                 event_depths[key] += 1
@@ -336,14 +349,13 @@ def analyze_group_adoption(
             group_type=group_type,
             filters=_event_filters(rule),
         )
-        adopted_keys = sorted(
-            key for key in eligible_keys if _find_group_row(activity_rows, key) is not None
-        )
+        eligible = set(eligible_keys)
         event_depths = {
-            str(row["group_key"]): int(row["events"])
+            row["group_key"]: int(row["events"])
             for row in activity_rows
-            if row["group_key"] in set(eligible_keys)
+            if row["group_key"] in eligible
         }
+        adopted_keys = sorted(event_depths)
     denominator = len(eligible_keys)
     numerator = len(adopted_keys)
     limit = validate_limit(limit)
@@ -399,8 +411,9 @@ def analyze_group_funnel(
     correlation: Mapping[str, object] | None = None,
     group_filters: Sequence[Mapping[str, object]] = (),
     conversion_window: timedelta | None = None,
+    allowed_group_keys: set[str] | None = None,
 ):
-    requested_group_type = _group_type(group_type) if group_type is not None else None
+    requested_group_type = group_type_name(group_type) if group_type is not None else None
     if state_basis is not None:
         state_basis = _state_basis(state_basis)
     if correlation is None:
@@ -408,30 +421,30 @@ def analyze_group_funnel(
             raise AnalyticsInputError("group_type is required when funnel correlation is omitted")
         correlation_spec = {"kind": "group_key", "group_type": requested_group_type}
     else:
-        correlation_spec = _mapping(correlation, "correlation")
-    correlation_kind = _choice(
+        correlation_spec = mapping(correlation, "correlation")
+    correlation_kind = choice(
         correlation_spec.get("kind"),
         {"group_key", "distinct_id", "property"},
         "funnel correlation kind",
     )
     if correlation_kind == "group_key":
-        _reject_extra_keys(correlation_spec, {"kind", "group_type"}, "correlation")
-        correlation_group_type = _group_type(
+        reject_extra_keys(correlation_spec, {"kind", "group_type"}, "correlation")
+        correlation_group_type = group_type_name(
             correlation_spec.get("group_type", requested_group_type)
         )
         requested_group_type = correlation_group_type
         correlation_property_name = None
     elif correlation_kind == "distinct_id":
-        _reject_extra_keys(correlation_spec, {"kind"}, "correlation")
+        reject_extra_keys(correlation_spec, {"kind"}, "correlation")
         correlation_group_type = requested_group_type
         correlation_property_name = None
     else:
-        _reject_extra_keys(correlation_spec, {"kind", "property_name"}, "correlation")
-        correlation_property_name = _nonblank(
+        reject_extra_keys(correlation_spec, {"kind", "property_name"}, "correlation")
+        correlation_property_name = nonblank(
             correlation_spec.get("property_name"), "correlation.property_name"
         )
         correlation_group_type = requested_group_type
-    if group_filters and correlation_group_type is None:
+    if (group_filters or allowed_group_keys is not None) and correlation_group_type is None:
         raise AnalyticsInputError("group_type is required to apply funnel group filters")
     if group_filters and state_basis is None:
         raise AnalyticsInputError("state_basis is required when funnel group filters are supplied")
@@ -455,8 +468,13 @@ def analyze_group_funnel(
         else None
     )
 
-    cohort_events: dict[tuple[str, object], list[tuple[int, datetime, UUID]]] = defaultdict(list)
-    row_group_type = correlation_group_type if correlation_kind == "group_key" or filters else None
+    cohort_events: dict[tuple[str, object], list[tuple[tuple[datetime, datetime, UUID], int]]] = (
+        defaultdict(list)
+    )
+    needs_group = bool(filters) or allowed_group_keys is not None
+    row_group_type = (
+        correlation_group_type if correlation_kind == "group_key" or needs_group else None
+    )
     for step_index, rule in enumerate(rules):
         if isinstance(rule, BehaviorStep):
             step_rows = query_event_queryset_rows(
@@ -488,14 +506,17 @@ def analyze_group_funnel(
             )
             if cohort_key is None:
                 continue
-            if filters:
+            if needs_group:
                 state_group_key = row["groups"].get(correlation_group_type)
                 if not isinstance(state_group_key, str):
                     continue
+                if allowed_group_keys is not None and state_group_key not in allowed_group_keys:
+                    continue
+            if filters:
                 if state_basis == "event_time":
                     timeline = (timelines or {}).get(state_group_key)
                     properties = (
-                        timeline.state_at(row["timestamp"], row["uuid"]) if timeline else {}
+                        timeline.state_at(row) if timeline else {}
                     )
                 else:
                     properties = (state_map or {}).get(state_group_key, {})
@@ -503,7 +524,7 @@ def analyze_group_funnel(
                         continue
                 if not _matches_group_filters(properties, filters):
                     continue
-            cohort_events[cohort_key].append((step_index, row["timestamp"], row["uuid"]))
+            cohort_events[cohort_key].append((_occurrence_order(row), step_index))
 
     reached_by_step: list[list[tuple[str, object]]] = [[] for _ in rules]
     for cohort_key, events in cohort_events.items():
@@ -511,9 +532,7 @@ def analyze_group_funnel(
         # conversion window, and the latest predecessor is always the best one for later events.
         # Later steps go first within one event so it cannot satisfy two consecutive steps.
         latest: list[datetime | None] = [None] * len(rules)
-        for step_index, timestamp, _event_uuid in sorted(
-            events, key=lambda row: (row[1], row[2], -row[0])
-        ):
+        for (timestamp, *_), step_index in sorted(events, key=lambda row: (row[0], -row[1])):
             if step_index > 0:
                 previous = latest[step_index - 1]
                 if previous is None or (
@@ -580,8 +599,8 @@ def analyze_group_transitions(
     group_key: str | None = None,
     limit: int = 50,
 ):
-    group_type = _group_type(group_type)
-    state_basis = _choice(state_basis, {"event_time"}, "group transition state basis")
+    group_type = group_type_name(group_type)
+    state_basis = choice(state_basis, {"event_time"}, "group transition state basis")
     prop = _resolve_group_property(project, group_type, property_name)
     requested_key = _group_key(group_key) if group_key is not None else None
     starting_timelines = _load_group_timelines(
@@ -622,7 +641,7 @@ def analyze_group_transitions(
             transitions.append(
                 {
                     "group_key": key,
-                    "timestamp": _iso(row["timestamp"]),
+                    "timestamp": iso_utc(row["timestamp"]),
                     "previous_value": old_value,
                     "new_value": new_value,
                 }
@@ -656,9 +675,9 @@ def _compute_group_activity(
     include_distinct_id_overlap,
     limit,
 ):
-    group_type = _group_type(group_type)
+    group_type = group_type_name(group_type)
     state_basis = _state_basis(state_basis)
-    match = _choice(match, {"all", "any"}, "match mode")
+    match = choice(match, {"all", "any"}, "match mode")
     rules = _compile_activity_rules(project, activity_rules, group_type, minimum=2)
     limit = validate_limit(limit)
     filters = _compile_group_filters(project, group_type, group_filters)
@@ -718,7 +737,7 @@ def _compute_group_activity(
                 if filters:
                     if state_basis == "event_time":
                         timeline = (timelines or {}).get(key)
-                        state = timeline.state_at(row["timestamp"], row["uuid"]) if timeline else {}
+                        state = timeline.state_at(row) if timeline else {}
                         if not _matches_group_filters(state, filters):
                             continue
                     elif key not in (allowed_group_keys or set()):
@@ -793,23 +812,25 @@ def _compute_group_activity(
         match=match,
         activity_rules=rules,
         groups=bounded,
-        all_groups=tuple(groups),
+        matched_keys=frozenset(candidate_keys),
+        counts_by_rule=rule_groups,
         distinct_id_overlap=overlap,
     )
 
 
-def _activity_snapshot(result: GroupActivityResult, limit):
-    rows = []
-    for item in result.all_groups:
-        row = {"group_key": item["group_key"]}
+def _activity_snapshot(result: GroupActivityResult, compared_keys, limit):
+    all_rows = []
+    for key in sorted(compared_keys):
+        row = {"group_key": key}
         for rule in result.activity_rules:
-            counts = item["activity"].get(rule.label, {})
+            counts = result.counts_by_rule[rule.label].get(key, {})
             row[f"{rule.label}.events"] = counts.get("events", 0)
             row[f"{rule.label}.distinct_ids"] = counts.get("distinct_ids", 0)
-        rows.append(row)
+        all_rows.append(row)
+    matched_rows = [row for row in all_rows if row["group_key"] in result.matched_keys]
     return QuerySnapshot(
-        rows=BoundedList.from_items(rows, limit=limit, total_count=len(rows)),
-        all_rows=tuple(rows),
+        rows=BoundedList.from_items(matched_rows, limit=limit, total_count=len(matched_rows)),
+        all_rows=tuple(all_rows),
     )
 
 
@@ -823,15 +844,15 @@ def _compile_activity_rules(
     rules = []
     labels = set()
     for index, raw in enumerate(values, start=start_index):
-        item = _mapping(raw, f"activity_rules[{index}]")
-        _reject_extra_keys(
+        item = mapping(raw, f"activity_rules[{index}]")
+        reject_extra_keys(
             item, {"label", "event", "product", "filters"}, f"activity_rules[{index}]"
         )
-        label = _label(item.get("label"), f"activity_rules[{index}].label")
-        if label in labels:
+        rule_label = label(item.get("label"), f"activity_rules[{index}].label")
+        if rule_label in labels:
             raise AnalyticsInputError("activity rule labels must be unique")
-        labels.add(label)
-        event = _nonblank(item.get("event"), f"activity_rules[{index}].event")
+        labels.add(rule_label)
+        event = nonblank(item.get("event"), f"activity_rules[{index}].event")
         product = item.get("product")
         if not isinstance(product, str):
             raise AnalyticsInputError(f"activity_rules[{index}].product must be a string")
@@ -840,8 +861,8 @@ def _compile_activity_rules(
             raise AnalyticsInputError(f"activity_rules[{index}].filters must be a list")
         property_filters = []
         for filter_index, raw_filter in enumerate(raw_filters):
-            predicate = _mapping(raw_filter, f"activity_rules[{index}].filters[{filter_index}]")
-            _reject_extra_keys(
+            predicate = mapping(raw_filter, f"activity_rules[{index}].filters[{filter_index}]")
+            reject_extra_keys(
                 predicate,
                 {"property_name", "operator", "value"},
                 f"activity_rules[{index}].filters[{filter_index}]",
@@ -856,7 +877,7 @@ def _compile_activity_rules(
             )
         rules.append(
             ActivityRule(
-                label=label,
+                label=rule_label,
                 event=event,
                 product=product,
                 filters=tuple(property_filters),
@@ -868,12 +889,12 @@ def _compile_activity_rules(
 def _compile_funnel_steps(project, steps, group_type):
     if not isinstance(steps, (list, tuple)) or not 2 <= len(steps) <= MAX_FUNNEL_STEPS:
         raise AnalyticsInputError(
-            f"activity rules must contain between 2 and {MAX_FUNNEL_STEPS} items"
+            f"funnels must contain between 2 and {MAX_FUNNEL_STEPS} steps"
         )
     compiled = []
     for index, step in enumerate(steps):
         if isinstance(step, BehaviorStep):
-            _label(step.label, "funnel step label")
+            label(step.label, "funnel step label")
             compiled.append(step)
         else:
             compiled.extend(
@@ -912,11 +933,11 @@ def _compile_group_filters(project, group_type, values):
         raise AnalyticsInputError("group_filters is limited to 20 items")
     compiled = []
     for index, raw in enumerate(values):
-        item = _mapping(raw, f"group_filters[{index}]")
-        _reject_extra_keys(item, {"property_name", "operator", "value"}, f"group_filters[{index}]")
-        property_name = _nonblank(item.get("property_name"), "group property name")
+        item = mapping(raw, f"group_filters[{index}]")
+        reject_extra_keys(item, {"property_name", "operator", "value"}, f"group_filters[{index}]")
+        property_name = nonblank(item.get("property_name"), "group property name")
         prop = _resolve_group_property(project, group_type, property_name)
-        operator = _choice(
+        operator = choice(
             item.get("operator"),
             {"eq", "ne", "in", "not_in", "gt", "gte", "lt", "lte", "exists"},
             "group property operator",
@@ -968,6 +989,8 @@ def _matches_group_filters(properties, filters):
         present = name in properties
         actual = properties.get(name)
         expected = item.get("value")
+        # Only values of the requested type have an order; null never matches a range.
+        ordered = present and observed_non_null_type(actual) == observed_non_null_type(expected)
         if operator == "exists":
             matched = present
         elif operator == "eq":
@@ -981,13 +1004,13 @@ def _matches_group_filters(properties, filters):
                 _strict_equal(actual, candidate) for candidate in expected
             )
         elif operator == "gt":
-            matched = present and actual > expected
+            matched = ordered and actual > expected
         elif operator == "gte":
-            matched = present and actual >= expected
+            matched = ordered and actual >= expected
         elif operator == "lt":
-            matched = present and actual < expected
+            matched = ordered and actual < expected
         else:
-            matched = present and actual <= expected
+            matched = ordered and actual <= expected
         if not matched:
             return False
     return True
@@ -1025,11 +1048,11 @@ def _group_state_map(
         group_key=group_key,
     )
     state_map = {key: timeline.states[-1] for key, timeline in timelines.items() if timeline.states}
-    return state_map, _iso(cutoff)
+    return state_map, iso_utc(cutoff)
 
 
 def _load_group_timelines(project, group_type, *, before, inclusive=False, group_key=None):
-    query = Event.objects.filter(project=project, event="$groupidentify")
+    query = Event.objects.filter(project=project, event=GROUP_IDENTIFY_EVENT)
     query = query.filter(timestamp__lte=before) if inclusive else query.filter(timestamp__lt=before)
     query = query.alias(
         _aq_group_type=KeyTransform("$group_type", "properties"),
@@ -1038,7 +1061,7 @@ def _load_group_timelines(project, group_type, *, before, inclusive=False, group
     if group_key is not None:
         query = query.filter(_aq_group_key=group_key)
     _require_bounded_group_history(query.count())
-    rows = query.order_by("timestamp", "uuid").values("uuid", "timestamp", "properties")
+    rows = _in_occurrence_order(query)
     state = defaultdict(dict)
     keys = defaultdict(list)
     snapshots = defaultdict(list)
@@ -1049,7 +1072,7 @@ def _load_group_timelines(project, group_type, *, before, inclusive=False, group
         if not isinstance(group_key, str) or not isinstance(changes, dict):
             continue
         state[group_key].update(changes)
-        keys[group_key].append((row["timestamp"], row["uuid"]))
+        keys[group_key].append(_occurrence_order(row))
         snapshots[group_key].append(dict(state[group_key]))
     return {key: GroupTimeline(tuple(keys[key]), tuple(snapshots[key])) for key in keys}
 
@@ -1058,7 +1081,7 @@ def _groupidentify_rows(project, group_type, *, start, end, group_key=None):
     query = (
         Event.objects.filter(
             project=project,
-            event="$groupidentify",
+            event=GROUP_IDENTIFY_EVENT,
             timestamp__gte=start,
             timestamp__lt=end,
         )
@@ -1071,7 +1094,18 @@ def _groupidentify_rows(project, group_type, *, start, end, group_key=None):
     if group_key is not None:
         query = query.filter(_aq_group_key=group_key)
     _require_bounded_group_history(query.count())
-    return tuple(query.order_by("timestamp", "uuid").values("uuid", "timestamp", "properties"))
+    return tuple(_in_occurrence_order(query))
+
+
+def _occurrence_order(row):
+    """Break timestamp ties by arrival, as the current group profile does."""
+    return row["timestamp"], row["received_at"], row["uuid"]
+
+
+def _in_occurrence_order(query):
+    return query.order_by("timestamp", "received_at", "uuid").values(
+        "timestamp", "received_at", "uuid", "properties"
+    )
 
 
 def _require_bounded_group_history(row_count):
@@ -1090,7 +1124,7 @@ def _require_bounded_group_count(group_count):
 
 
 def _resolve_group_property(project, group_type, property_name):
-    property_name = _nonblank(property_name, "group property name")
+    property_name = nonblank(property_name, "group property name")
     prop = GroupPropertyDefinition.objects.filter(
         project=project,
         group_type=group_type,
@@ -1101,10 +1135,6 @@ def _resolve_group_property(project, group_type, property_name):
     if prop.status == "hidden":
         raise AnalyticsInputError(f"group property {property_name!r} is hidden")
     return prop
-
-
-def _find_group_row(rows, group_key):
-    return next((row for row in rows if row["group_key"] == group_key), None)
 
 
 def _visible_state(properties, visible_names):
@@ -1119,53 +1149,9 @@ def _strict_equal(left, right):
     return type(left) is type(right) and left == right
 
 
-def _group_type(value):
-    value = _nonblank(value, "group_type")
-    if len(value) > GROUP_TYPE_MAX_LENGTH:
-        raise AnalyticsInputError(f"group_type must be at most {GROUP_TYPE_MAX_LENGTH} characters")
-    return value
-
-
 def _group_key(value):
-    value = _nonblank(value, "group_key")
-    if len(value) > GROUP_KEY_MAX_LENGTH:
-        raise AnalyticsInputError(f"group_key must be at most {GROUP_KEY_MAX_LENGTH} characters")
-    return value
+    return bounded_text(value, "group_key", GROUP_KEY_MAX_LENGTH)
 
 
 def _state_basis(value):
-    return _choice(value, GROUP_STATE_BASES, "group state basis")
-
-
-def _choice(value, allowed, name):
-    if not isinstance(value, str) or value not in allowed:
-        raise AnalyticsInputError(f"unsupported {name}")
-    return value
-
-
-def _mapping(value, name):
-    if not isinstance(value, Mapping):
-        raise AnalyticsInputError(f"{name} must be an object")
-    return dict(value)
-
-
-def _reject_extra_keys(value, allowed, name):
-    if set(value) - allowed:
-        raise AnalyticsInputError(f"{name} has unsupported fields")
-
-
-def _nonblank(value, name):
-    if not isinstance(value, str) or not value.strip():
-        raise AnalyticsInputError(f"{name} must be a nonblank string")
-    return value
-
-
-def _label(value, name):
-    value = _nonblank(value, name)
-    if len(value) > 64:
-        raise AnalyticsInputError(f"{name} must be at most 64 characters")
-    return value
-
-
-def _iso(value):
-    return value.astimezone(UTC).isoformat().replace("+00:00", "Z")
+    return choice(value, GROUP_STATE_BASES, "group state basis")

@@ -1,3 +1,5 @@
+from datetime import UTC
+
 from django.db import transaction
 from django.utils import timezone
 
@@ -16,9 +18,18 @@ def _locked_profile(*, project, group_type, group_key):
 
 @transaction.atomic
 def touch_event_groups(*, project, groups, occurred_at):
+    last_seen = {
+        (group_type, group_key): last_seen_at
+        for group_type, group_key, last_seen_at in GroupProfile.objects.filter(
+            project=project, group_type__in=groups.keys(), group_key__in=groups.values()
+        ).values_list("group_type", "group_key", "last_seen_at")
+    }
     # A deterministic order prevents two multi-group events from taking the
     # same profile row locks in opposite orders.
     for group_type, group_key in sorted(groups.items()):
+        seen_at = last_seen.get((group_type, group_key))
+        if seen_at is not None and occurred_at <= seen_at:
+            continue  # last_seen_at only moves forward, so no lock is needed.
         profile = _locked_profile(
             project=project,
             group_type=group_type,
@@ -31,7 +42,7 @@ def touch_event_groups(*, project, groups, occurred_at):
 
 @transaction.atomic
 def identify_group(*, project, group_type, group_key, properties, occurred_at=None):
-    occurred_at = occurred_at or timezone.now()
+    observed_at = (occurred_at or timezone.now()).astimezone(UTC).isoformat()
     profile = _locked_profile(
         project=project,
         group_type=group_type,
@@ -41,10 +52,10 @@ def identify_group(*, project, group_type, group_key, properties, occurred_at=No
     timestamps = dict(profile.property_timestamps)
     for key, value in properties.items():
         previous = timestamps.get(key)
-        if previous is not None and occurred_at.isoformat() < previous:
+        if previous is not None and observed_at < previous:
             continue
         updated_properties[key] = value
-        timestamps[key] = occurred_at.isoformat()
+        timestamps[key] = observed_at
     profile.properties = updated_properties
     profile.property_timestamps = timestamps
     profile.save(update_fields=("properties", "property_timestamps", "updated_at"))

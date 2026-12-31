@@ -303,7 +303,6 @@
       }
       const end = new Date();
       end.setUTCHours(0, 0, 0, 0);
-      if (!Number.isFinite(+end)) return loadDashboard();
       const start = new Date(end);
       start.setUTCDate(start.getUTCDate() - 30);
       startInput.value = utcInputValue(start);
@@ -462,8 +461,9 @@
         const start = new Date(period.period_start);
         return start < new Date(window.start) || nextBucket(start, data.interval) > new Date(window.end);
       };
+      // Weighted retention excludes incomplete cells, so only the included ones can make it partial.
       const partialOffsets = new Set(cohorts.flatMap((cohort) =>
-        cohort.periods.filter(partial).map((period) => period.offset)));
+        cohort.periods.filter((period) => period.complete !== false && partial(period)).map((period) => period.offset)));
       const cell = (period, size, isPartial) => `<td class="heat${isPartial ? " partial-cell" : ""}" style="background:rgba(99,91,255,${.08 + Number(period.retention_rate) / 125})">
         <strong>${period.retention_rate}%</strong><br><span>${formatNumber(period.retained_entities ?? period.retained_groups)} / ${formatNumber(size)}</span>
         ${isPartial ? "<br><small>Partial</small>" : ""}</td>`;
@@ -713,6 +713,7 @@
     restoreProfileFilters();
     document.querySelectorAll("[data-period-days]").forEach((element) => element.addEventListener("click", () => {
       const end = inputDate(endInput.value);
+      if (!Number.isFinite(+end)) return loadDashboard();
       const start = new Date(end);
       start.setUTCDate(start.getUTCDate() - Number(element.dataset.periodDays));
       startInput.value = utcInputValue(start);

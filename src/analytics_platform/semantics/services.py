@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from django.db.models import Count
+from django.db.models import Count, QuerySet
 from django.db.models.fields.json import KeyTextTransform
 
+from analytics_platform.analytics.arguments import group_type_name, nonblank
 from analytics_platform.analytics.contracts import (
+    MAX_ANALYSIS_GROUPS,
     AnalyticsInputError,
     BoundedList,
     Scope,
@@ -13,8 +15,8 @@ from analytics_platform.analytics.contracts import (
     validate_limit,
 )
 from analytics_platform.catalog.models import Project
-from analytics_platform.events.models import Event
-from analytics_platform.group_analytics.models import GROUP_TYPE_MAX_LENGTH, GroupProfile
+from analytics_platform.events.models import GROUP_IDENTIFY_EVENT, Event
+from analytics_platform.group_analytics.models import GroupProfile
 from analytics_platform.semantics.models import (
     AudienceDefinition,
     BehaviorDefinition,
@@ -26,8 +28,7 @@ from analytics_platform.semantics.query_compiler import (
     apply_group_condition,
 )
 
-RESERVED_PROFILE_EVENT = "$groupidentify"
-MAX_ELIGIBLE_GROUPS = 20_000
+MAX_ELIGIBLE_GROUPS = MAX_ANALYSIS_GROUPS
 
 
 @dataclass(frozen=True)
@@ -103,12 +104,40 @@ class FeatureAdoptionResult:
         }
 
 
+def resolve_published(
+    model_or_queryset,
+    project: Project,
+    product_key: str,
+    key: str,
+    *,
+    label: str,
+    missing_error: type[AnalyticsInputError] = AnalyticsInputError,
+):
+    """Resolve a key to the product's own published definition, then a project-wide one."""
+    product_key = nonblank(product_key, "product_key")
+    key = nonblank(key, f"{label}_key")
+    queryset = getattr(model_or_queryset, "objects", model_or_queryset)
+    definition = (
+        queryset.filter(
+            project=project,
+            key=key,
+            status=SemanticDefinitionStatus.PUBLISHED,
+            product_key__in=(product_key, ""),
+        )
+        .order_by("-product_key")
+        .first()
+    )
+    if definition is None:
+        raise missing_error(f"published {label} was not found")
+    return definition
+
+
 def resolve_behavior(
     project: Project,
     product_key: str,
     key: str,
 ) -> BehaviorDefinition:
-    return _resolve_published(
+    return resolve_published(
         BehaviorDefinition,
         project,
         product_key,
@@ -122,7 +151,7 @@ def resolve_audience(
     product_key: str,
     key: str,
 ) -> AudienceDefinition:
-    return _resolve_published(
+    return resolve_published(
         AudienceDefinition,
         project,
         product_key,
@@ -136,7 +165,7 @@ def resolve_feature(
     product_key: str,
     key: str,
 ) -> FeatureDefinition:
-    feature = _resolve_published(
+    feature = resolve_published(
         FeatureDefinition.objects.select_related("behavior"),
         project,
         product_key,
@@ -153,6 +182,50 @@ def resolve_feature(
     return feature
 
 
+def behavior_events(
+    project: Project,
+    condition: dict[str, object],
+    period: TimeRange | None = None,
+    *,
+    group_scope: tuple[str, set[str]] | None = None,
+) -> QuerySet:
+    """Select the business events that match a reviewed behavior condition."""
+    query = Event.objects.filter(project=project).exclude(event=GROUP_IDENTIFY_EVENT)
+    if period is not None:
+        query = query.filter(timestamp__gte=period.start, timestamp__lt=period.end)
+    if group_scope is not None:
+        group_type, group_keys = group_scope
+        query = query.annotate(_scope_group_key=KeyTextTransform(group_type, "groups")).filter(
+            _scope_group_key__in=group_keys
+        )
+    try:
+        return apply_event_condition(query, condition)
+    except ValueError as error:
+        raise AnalyticsInputError("published behavior condition cannot be queried") from error
+
+
+def eligible_groups(
+    project: Project,
+    product_key: str,
+    audience_key: str,
+    group_type: str,
+    *,
+    allowed_keys: set[str] | None = None,
+) -> tuple[QuerySet, AudienceDefinition]:
+    """Select the current group profiles that match a reviewed audience."""
+    audience = resolve_audience(project, product_key, audience_key)
+    if audience.object_type != group_type:
+        raise AnalyticsInputError("audience object type does not match group_type")
+    profiles = GroupProfile.objects.filter(project=project, group_type=group_type)
+    try:
+        profiles = apply_group_condition(profiles, audience.condition)
+    except ValueError as error:
+        raise AnalyticsInputError("published audience condition cannot be queried") from error
+    if allowed_keys is not None:
+        profiles = profiles.filter(group_key__in=allowed_keys)
+    return profiles, audience
+
+
 def query_behavior_usage(
     project: Project,
     *,
@@ -160,38 +233,27 @@ def query_behavior_usage(
     behavior_key: str,
     period: TimeRange,
     group_type: str | None = None,
+    group_scope: tuple[str, set[str]] | None = None,
 ) -> BehaviorUsageResult:
     behavior = resolve_behavior(project, product_key, behavior_key)
-    query = Event.objects.filter(
-        project=project,
-        timestamp__gte=period.start,
-        timestamp__lt=period.end,
-    ).exclude(event=RESERVED_PROFILE_EVENT)
-    query = _apply_event_condition(query, behavior.condition)
     aggregations = {
         "event_count": Count("id"),
         "distinct_id_count": Count("distinct_id", distinct=True),
     }
-    normalized_group_type = None
     if group_type is not None:
-        normalized_group_type = _group_type(group_type)
+        group_type = group_type_name(group_type)
         aggregations["distinct_group_count"] = Count(
-            KeyTextTransform(normalized_group_type, "groups"),
-            distinct=True,
+            KeyTextTransform(group_type, "groups"), distinct=True
         )
-    values = query.aggregate(**aggregations)
+    values = behavior_events(
+        project, behavior.condition, period, group_scope=group_scope
+    ).aggregate(**aggregations)
     return BehaviorUsageResult(
         scope=Scope(project.pk),
         period=period,
         behavior=behavior,
-        event_count=values["event_count"] or 0,
-        distinct_id_count=values["distinct_id_count"] or 0,
-        group_type=normalized_group_type,
-        distinct_group_count=(
-            values.get("distinct_group_count") or 0
-            if normalized_group_type is not None
-            else None
-        ),
+        group_type=group_type,
+        **values,
     )
 
 
@@ -207,19 +269,11 @@ def analyze_feature_adoption(
     eligible_group_keys: set[str] | None = None,
 ) -> FeatureAdoptionResult:
     limit = validate_limit(limit)
-    group_type = _group_type(group_type)
+    group_type = group_type_name(group_type)
     feature = resolve_feature(project, product_key, feature_key)
-    audience = resolve_audience(project, product_key, audience_key)
-    if audience.object_type != group_type:
-        raise AnalyticsInputError("audience object type does not match group_type")
-
-    eligible = GroupProfile.objects.filter(
-        project=project,
-        group_type=group_type,
+    eligible, audience = eligible_groups(
+        project, product_key, audience_key, group_type, allowed_keys=eligible_group_keys
     )
-    eligible = _apply_group_condition(eligible, audience.condition)
-    if eligible_group_keys is not None:
-        eligible = eligible.filter(group_key__in=eligible_group_keys)
     denominator = eligible.count()
     if denominator > MAX_ELIGIBLE_GROUPS:
         raise AnalyticsInputError(
@@ -227,18 +281,14 @@ def analyze_feature_adoption(
             "use a narrower audience"
         )
 
-    behavior_events = Event.objects.filter(
-        project=project,
-        timestamp__gte=period.start,
-        timestamp__lt=period.end,
-    ).exclude(event=RESERVED_PROFILE_EVENT)
-    behavior_events = _apply_event_condition(behavior_events, feature.behavior.condition)
-    behavior_events = behavior_events.annotate(
-        _semantic_group_key=KeyTextTransform(group_type, "groups")
-    ).filter(_semantic_group_key__in=eligible.values("group_key"))
+    events = (
+        behavior_events(project, feature.behavior.condition, period)
+        .annotate(_semantic_group_key=KeyTextTransform(group_type, "groups"))
+        .filter(_semantic_group_key__in=eligible.values("group_key"))
+    )
 
     grouped = (
-        behavior_events.values("_semantic_group_key")
+        events.values("_semantic_group_key")
         .annotate(
             event_count=Count("id"),
             distinct_id_count=Count("distinct_id", distinct=True),
@@ -265,7 +315,7 @@ def analyze_feature_adoption(
         group_type=group_type,
         numerator=numerator,
         denominator=denominator,
-        total_matching_events=behavior_events.count(),
+        total_matching_events=events.count(),
         adopting_groups=BoundedList.from_items(
             group_rows,
             limit=limit,
@@ -277,53 +327,3 @@ def analyze_feature_adoption(
             total_count=denominator,
         ),
     )
-
-
-def _resolve_published(model_or_queryset, project, product_key, key, *, label):
-    product_key = _nonblank(product_key, "product_key")
-    key = _nonblank(key, f"{label}_key")
-    queryset = (
-        model_or_queryset.objects.all()
-        if hasattr(model_or_queryset, "objects")
-        else model_or_queryset
-    )
-    queryset = queryset.filter(
-        project=project,
-        key=key,
-        status=SemanticDefinitionStatus.PUBLISHED,
-    )
-    definition = queryset.filter(product_key=product_key).first()
-    if definition is None:
-        definition = queryset.filter(product_key="").first()
-    if definition is None:
-        raise AnalyticsInputError(f"published {label} was not found")
-    return definition
-
-
-def _nonblank(value: object, name: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise AnalyticsInputError(f"{name} must be a nonblank string")
-    return value
-
-
-def _group_type(value: object) -> str:
-    value = _nonblank(value, "group_type")
-    if len(value) > GROUP_TYPE_MAX_LENGTH:
-        raise AnalyticsInputError(
-            f"group_type must be at most {GROUP_TYPE_MAX_LENGTH} characters"
-        )
-    return value
-
-
-def _apply_event_condition(queryset, condition):
-    try:
-        return apply_event_condition(queryset, condition)
-    except ValueError as error:
-        raise AnalyticsInputError("published behavior condition cannot be queried") from error
-
-
-def _apply_group_condition(queryset, condition):
-    try:
-        return apply_group_condition(queryset, condition)
-    except ValueError as error:
-        raise AnalyticsInputError("published audience condition cannot be queried") from error

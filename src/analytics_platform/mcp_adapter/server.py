@@ -1,13 +1,13 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Annotated, Any, Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
 from django.core.exceptions import ValidationError
-from django.db import connections, transaction
+from django.db import connections
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
@@ -37,10 +37,7 @@ from analytics_platform.analytics.query_catalog import (
     discover_analytics_catalog as discover_analytics_catalog_service,
 )
 from analytics_platform.catalog.models import Project
-from analytics_platform.common.analytics_execution import (
-    enforce_analytics_response_size,
-    set_analytics_statement_timeout,
-)
+from analytics_platform.common.analytics_execution import run_bounded_analytics_query
 from analytics_platform.mcp_adapter.schemas import (
     AccountHealthOutput,
     ActivityRuleInput,
@@ -61,18 +58,16 @@ from analytics_platform.mcp_adapter.schemas import (
     SemanticReportingCatalogOutput,
     SemanticReportResultOutput,
 )
+from analytics_platform.semantics.account_health import (
+    execute_account_health as execute_account_health_service,
+)
 from analytics_platform.semantics.reporting import (
     discover_semantic_reporting as discover_semantic_reporting_service,
 )
-from analytics_platform.semantics.reporting import (
-    execute_account_health as execute_account_health_service,
-)
 from analytics_platform.semantics.reporting import execute_dashboard as execute_dashboard_service
 from analytics_platform.semantics.reporting import execute_report as execute_report_service
-from analytics_platform.semantics.reporting import resolve_dashboard_filters
+from analytics_platform.semantics.reporting import resolve_dashboard_scope
 from analytics_platform.semantics.reporting_contracts import MAX_DASHBOARD_PROFILE_FILTERS
-
-_set_analytics_statement_timeout = set_analytics_statement_timeout
 
 logger = logging.getLogger("analytics.mcp")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
@@ -121,24 +116,13 @@ def _event_time(value: str | None) -> datetime | None:
     return parsed
 
 
-def _plain(value: Any):
-    if isinstance(value, BaseModel):
-        return {key: _plain(item) for key, item in value.model_dump(exclude_unset=True).items()}
-    if isinstance(value, Mapping):
-        return {key: _plain(item) for key, item in value.items()}
-    if isinstance(value, (list, tuple)):
-        return [_plain(item) for item in value]
-    return value
+def _plain(items: Sequence[BaseModel] | None) -> list[dict[str, object]]:
+    return [item.model_dump(exclude_unset=True) for item in items or ()]
 
 
 def _execute[ResultT](operation: Callable[[Project], ResultT], project_id: UUID) -> ResultT:
     try:
-        with transaction.atomic():
-            _set_analytics_statement_timeout()
-            result = operation(_project(project_id))
-            if isinstance(result, BaseModel):
-                enforce_analytics_response_size(result.model_dump(mode="json"))
-            return result
+        return run_bounded_analytics_query(lambda: operation(_project(project_id)))
     except (AnalyticsInputError, ValidationError) as exc:
         raise ToolError(str(exc)) from exc
     except Exception as exc:
@@ -271,9 +255,8 @@ def create_server(project_id: UUID) -> MCPServer:
 
         def run(project: Project) -> SemanticReportResultOutput:
             group_scope = None
-            validated_filters = {}
             if profile_filters:
-                group_scope, validated_filters = resolve_dashboard_filters(
+                group_scope = resolve_dashboard_scope(
                     project,
                     product_key=product_key,
                     dashboard_key=dashboard_key,
@@ -287,7 +270,6 @@ def create_server(project_id: UUID) -> MCPServer:
                     period=period,
                     limit=limit,
                     group_scope=group_scope,
-                    profile_filters=validated_filters or None,
                 )
             )
 
@@ -336,14 +318,16 @@ def create_server(project_id: UUID) -> MCPServer:
         The window is half-open, ``[start, end)``. Event and product selectors must resolve to
         visible or verified catalog definitions. Property references are event scoped; product
         may be omitted to query matching definitions across products, with per-definition
-        coverage. Optional comparison timestamps run the same query specification over an equal
-        length explicit window. Distinct IDs use exact string equality and do not perform identity
-        resolution.
+        coverage. A property filter or dimension limits the query to events that define that
+        property; a property aggregation covers only those events and leaves the other
+        aggregations unchanged. Optional comparison timestamps run the same query specification
+        over an equal length explicit window. Distinct IDs use exact string equality and do not
+        perform identity resolution.
         """
         period = _period(start, end)
         comparison_period = _optional_period(comparison_start, comparison_end)
-        event_filters = _plain(filters or [])
-        dimensions = _plain(group_by or [])
+        event_filters = _plain(filters)
+        dimensions = _plain(group_by)
         aggregation_specs = (
             _plain(aggregations)
             if aggregations is not None
@@ -391,7 +375,7 @@ def create_server(project_id: UUID) -> MCPServer:
                     group_key=group_key,
                     period=period,
                     event_time=_event_time(event_time),
-                    group_filters=_plain(group_filters or []),
+                    group_filters=_plain(group_filters),
                     limit=limit,
                 )
             ),
@@ -426,7 +410,7 @@ def create_server(project_id: UUID) -> MCPServer:
                     state_basis=state_basis,
                     activity_rules=_plain(activity_rules),
                     match=match,
-                    group_filters=_plain(group_filters or []),
+                    group_filters=_plain(group_filters),
                     include_distinct_id_overlap=include_distinct_id_overlap,
                     limit=limit,
                 ).to_dict()
@@ -461,7 +445,7 @@ def create_server(project_id: UUID) -> MCPServer:
                     period=period,
                     state_basis=state_basis,
                     eligibility_filters=_plain(eligibility_filters),
-                    activity_rule=_plain(activity_rule),
+                    activity_rule=activity_rule.model_dump(exclude_unset=True),
                     limit=limit,
                 )
             ),
@@ -497,8 +481,12 @@ def create_server(project_id: UUID) -> MCPServer:
                     period=period,
                     state_basis=state_basis,
                     steps=_plain(steps),
-                    correlation=_plain(correlation) if correlation is not None else None,
-                    group_filters=_plain(group_filters or []),
+                    correlation=(
+                        correlation.model_dump(exclude_unset=True)
+                        if correlation is not None
+                        else None
+                    ),
+                    group_filters=_plain(group_filters),
                 )
             ),
             project_id,
@@ -551,7 +539,8 @@ def create_server(project_id: UUID) -> MCPServer:
         """Compare the same labeled group activity query across two explicit windows.
 
         This shares structured activity rules and the common comparison engine with
-        ``query_events``; match mode and group state basis are required.
+        ``query_events``; match mode and group state basis are required. Every group that matches
+        in either window is compared using its actual counts in both windows.
         """
         period = _period(start, end)
         baseline = _period(comparison_start, comparison_end)
@@ -565,7 +554,7 @@ def create_server(project_id: UUID) -> MCPServer:
                     state_basis=state_basis,
                     activity_rules=_plain(activity_rules),
                     match=match,
-                    group_filters=_plain(group_filters or []),
+                    group_filters=_plain(group_filters),
                     limit=limit,
                 )
             ),

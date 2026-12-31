@@ -156,7 +156,8 @@ occurrence time and is unchanged on retry.
 ## Bulk ingestion
 
 `POST /api/v1/bulk/` accepts `{"events": [<envelope>, ...]}`. Authentication happens
-once. Each item validates and commits independently. Results retain input order;
+once. Each item validates and commits independently. Items count as received in input order, one
+microsecond apart, which decides the order of events with equal timestamps. Results retain input order;
 accepted counts include identical duplicates. A well-formed batch returns HTTP
 200 even when some or all items are rejected:
 

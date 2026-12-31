@@ -5,10 +5,9 @@ from django.conf import settings
 from rest_framework import serializers
 
 from analytics_platform.event_catalog.models import PRODUCT_KEY_MAX_LENGTH
+from analytics_platform.events.models import GROUP_IDENTIFY_EVENT
 from analytics_platform.group_analytics.models import GROUP_KEY_MAX_LENGTH, GROUP_TYPE_MAX_LENGTH
 from analytics_platform.ingestion.errors import IngestionError
-
-GROUP_IDENTIFY_EVENT = "$groupidentify"
 
 
 class StrictStringField(serializers.CharField):

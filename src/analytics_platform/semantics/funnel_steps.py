@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 from analytics_platform.analytics.group_queries import BehaviorStep
-from analytics_platform.semantics.reporting_helpers import _behavior_events
-from analytics_platform.semantics.services import resolve_behavior
+from analytics_platform.semantics.services import behavior_events, resolve_behavior
 
 
 def resolve_funnel_steps(project, product_key: str, steps: list[dict[str, object]], period):
@@ -17,7 +16,7 @@ def resolve_funnel_steps(project, product_key: str, steps: list[dict[str, object
             BehaviorStep(
                 label=step.get("label") or behavior.name,
                 behavior_key=behavior.key,
-                events=_behavior_events(project, behavior.condition, period),
+                events=behavior_events(project, behavior.condition, period),
             )
         )
     return resolved

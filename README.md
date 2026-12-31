@@ -326,7 +326,8 @@ The suite runs against PostgreSQL and covers ingestion, analytics, MCP, semantic
 Cross-layer stress tests live in `tests/validation/` and run with the rest of the suite. See
 [docs/research/stress-test-program.md](docs/research/stress-test-program.md). CI runs the same
 `uv run pytest` through `.github/workflows/validation.yml`. Tests need PostgreSQL running but no
-`.env` file; they use their own test database.
+`.env` file; they use their own test database. Of the values in `.env`, tests read only `DATABASE_URL`.
+The dashboard page script has its own tests: `node --test tests/ui/*.test.mjs`.
 
 For an optional black-box check against a running Django server, set the same
 `ANALYTICS_BASE_URL` and `ANALYTICS_INGESTION_KEY` used by the mock loader, then run:

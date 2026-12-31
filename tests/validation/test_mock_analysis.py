@@ -1,18 +1,15 @@
 import subprocess
 import sys
-from datetime import datetime
+from copy import deepcopy
 from pathlib import Path
-from uuid import UUID
 
 import pytest
-from django.core.management import call_command
+from django.db import transaction
 
-from analytics_platform.events.models import Event
-from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.catalog.models import Project, Workspace
 from scripts.mock_analytics_analysis import analyze_project, assert_expected_results
-from scripts.mock_analytics_dataset import ANALYSIS_CUTOFF, build_dataset
-
-pytestmark = pytest.mark.django_db
+from scripts.mock_analytics_dataset import ANALYSIS_CUTOFF
+from tests.support import store_mock_dataset
 
 
 def test_analysis_script_can_be_invoked_directly():
@@ -30,51 +27,20 @@ def test_analysis_script_can_be_invoked_directly():
     assert "generic structured analytics" in result.stdout
 
 
-def _store_dataset(project):
-    dataset = build_dataset()
-    current_profiles = {}
-    for envelope in dataset.profile_events:
-        properties = envelope["properties"]
-        account = properties["$group_key"]
-        current_profiles[account] = {
-            **current_profiles.get(account, {}),
-            **properties["$group_set"],
-        }
-    GroupProfile.objects.bulk_create(
-        GroupProfile(
-            project=project,
-            group_type="account",
-            group_key=account,
-            properties=properties,
-        )
-        for account, properties in current_profiles.items()
-    )
-    envelopes = (*dataset.profile_events, *dataset.behavioral_events)
-    Event.objects.bulk_create(
-        Event(
-            project=project,
-            uuid=UUID(envelope["uuid"]),
-            event=envelope["event"],
-            distinct_id=envelope["distinct_id"],
-            timestamp=datetime.fromisoformat(envelope["timestamp"].replace("Z", "+00:00")),
-            groups=envelope["groups"],
-            properties=envelope["properties"],
-        )
-        for envelope in envelopes
-    )
-    call_command(
-        "backfill_property_catalog",
-        project_id=str(project.pk),
-        batch_size=150,
-        verbosity=0,
-    )
-    return dataset
+@pytest.fixture(scope="module")
+def analysis(django_db_setup, django_db_blocker):
+    """Analyze the full dataset once; the tests below only read the result."""
+    with django_db_blocker.unblock(), transaction.atomic():
+        workspace = Workspace.objects.create(key="analysis", name="Analysis")
+        project = Project.objects.create(workspace=workspace, key="main", name="Main")
+        dataset = store_mock_dataset(project)
+        result = analyze_project(project, cutoff=ANALYSIS_CUTOFF)
+        transaction.set_rollback(True)
+    return dataset, result
 
 
-def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(project):
-    dataset = _store_dataset(project)
-
-    result = analyze_project(project, cutoff=ANALYSIS_CUTOFF)
+def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(analysis):
+    dataset, result = analysis
 
     assert result["validation"]["event_count"] == (
         len(dataset.profile_events) + len(dataset.behavioral_events)
@@ -87,12 +53,12 @@ def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(project)
         "helpdesk": 4,
         "rise": 3,
     }
-    assert result["validation"]["event_property_definition_count"] > 0
-    assert result["validation"]["group_property_definition_count"] > 0
-    assert result["catalog"]["event_properties"]["returned_count"] > 0
-    assert result["catalog"]["group_properties"]["returned_count"] > 0
-    assert result["product_event_activity"]["rows"]["returned_count"] > 0
-    assert result["product_activity_comparison"]["comparison"]["current"]["returned_count"] > 0
+    assert result["validation"]["event_property_definition_count"] == 103
+    assert result["validation"]["group_property_definition_count"] == 8
+    assert result["catalog"]["event_properties"]["returned_count"] == 103
+    assert result["catalog"]["group_properties"]["returned_count"] == 8
+    assert result["product_event_activity"]["rows"]["returned_count"] == 24
+    assert result["product_activity_comparison"]["comparison"]["current"]["returned_count"] == 4
     assert result["group_state"]["state_basis"] == "period_end"
     assert result["group_state"]["groups"]["returned_count"] == 32
 
@@ -107,9 +73,8 @@ def test_analysis_runs_generic_structured_queries_on_backfilled_catalog(project)
     assert assert_expected_results(result) == []
 
 
-def test_expected_result_assertions_detect_count_and_catalog_drift(project):
-    _store_dataset(project)
-    result = analyze_project(project, cutoff=ANALYSIS_CUTOFF)
+def test_expected_result_assertions_detect_count_and_catalog_drift(analysis):
+    result = deepcopy(analysis[1])
     result["validation"]["event_count"] -= 1
     result["validation"]["event_definitions_by_product"]["contact_center"] -= 1
 
@@ -119,10 +84,8 @@ def test_expected_result_assertions_detect_count_and_catalog_drift(project):
     assert any(failure.startswith("event definitions by product:") for failure in failures)
 
 
-def test_exact_identifier_aggregates_never_return_identifier_values(project):
-    dataset = _store_dataset(project)
-
-    result = analyze_project(project, cutoff=ANALYSIS_CUTOFF)
+def test_exact_identifier_aggregates_never_return_identifier_values(analysis):
+    dataset, result = analysis
     serialized = str(result)
 
     assert result["product_event_activity"]["identifier_semantics"] == (

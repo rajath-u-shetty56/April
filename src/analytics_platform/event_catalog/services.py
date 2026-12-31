@@ -11,7 +11,10 @@ def touch_event_definition(*, project, product_key, name, occurred_at):
         product_key=product_key,
         name=name,
     )
-    definition = EventDefinition.objects.select_for_update().get(pk=definition.pk)
+    if definition.last_seen_at is not None and occurred_at <= definition.last_seen_at:
+        return definition  # last_seen_at only moves forward, so no lock is needed.
+    # A full row lock would block concurrent property inserts, which reference this row.
+    definition = EventDefinition.objects.select_for_update(no_key=True).get(pk=definition.pk)
     if definition.last_seen_at is None or occurred_at > definition.last_seen_at:
         definition.last_seen_at = occurred_at
         definition.save(update_fields=("last_seen_at", "updated_at"))

@@ -85,14 +85,15 @@ deadline, then `not_activated`. Milestones can occur in any order. Empty denomin
 **Funnels (`funnel`).** Count distinct correlation keys that reach each configured step in order.
 The key can be a group, actor, or supported event property. A step names either a raw event and
 product or a `behavior_key`, which applies that behavior's complete condition. Each step requires a distinct later
-occurrence, with timestamp and UUID ordering occurrences. Optional `conversion_window_days`
+occurrence, ordered by timestamp and then by arrival time. Optional `conversion_window_days`
 limits elapsed time between consecutive steps, and repeating a step restarts its window; omitted means no inter-step limit inside the report
 window. The denominator is the set that reached the first step. Each step returns conversion from
 the start; steps after the first also return `conversion_rate_from_previous`. Overall completion
 uses the final step as its numerator. The empty starter cohort yields 0%. The report window bounds
 all steps.
-Explicit group filters can use supported state bases, and dashboard profile filters use current
-state. See [the funnel service](../src/analytics_platform/analytics/group_queries.py).
+Explicit group filters use the report's `state_basis`. Dashboard profile filters select groups by
+current state in addition, without changing that basis; the result then includes
+`dashboard_filter_state_basis: current_group_profile`. See [the funnel service](../src/analytics_platform/analytics/group_queries.py).
 
 **Fixture.** Two users enter a flow. Both complete A and B within their allotted windows, but one
 does B before A. When represented as two groups, the unordered checklist can show 100% for both
@@ -138,8 +139,8 @@ Remaining groups are steady. Newly active here means active compared with the ba
 **Slipping away (`slipping_away`).** Count current-profile eligible groups with at least the
 configured minimum qualifying events before the inactivity cutoff and zero qualifying events at or
 after it. Prior activity is evaluated across ingested history before the cutoff (not only the
-selected window). The cutoff is the report end minus configured
-inactivity days. Each result exposes its last qualifying occurrence, elapsed whole days, and
+selected window). The cutoff is the report end, or the current time if that is earlier, minus
+configured inactivity days. Each result exposes its last qualifying occurrence, elapsed whole days, and
 prior and recent counts. An account with no observed prior use does not qualify. This is a
 behavioral risk signal. Subscription cancellation requires authoritative lifecycle data.
 

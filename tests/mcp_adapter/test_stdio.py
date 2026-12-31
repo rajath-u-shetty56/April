@@ -11,11 +11,7 @@ from mcp import StdioServerParameters
 from mcp.client import Client
 
 from analytics_platform.events.models import Event
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
+from tests.support import error_text
 
 
 @pytest.fixture
@@ -46,10 +42,6 @@ def _active_test_database_url() -> str:
     port = f":{settings['PORT']}" if settings.get("PORT") else ""
     name = quote(str(settings["NAME"]), safe="")
     return f"postgresql://{credentials}{host}{port}/{name}"
-
-
-def _error_text(result) -> str:
-    return " ".join(block.text for block in result.content if hasattr(block, "text"))
 
 
 @pytest.mark.anyio
@@ -142,14 +134,14 @@ async def test_real_stdio_server_uses_only_environment_project_scope(
     assert state.is_error is False
     assert "groups" in state.structured_content
     assert hidden_or_unknown_property.is_error is True
-    assert "not discovered" in _error_text(hidden_or_unknown_property)
+    assert "not discovered" in error_text(hidden_or_unknown_property)
     assert [
-        "start and end must be ISO 8601 timestamps" in _error_text(period_errors[0]),
-        "start must be timezone-aware" in _error_text(period_errors[1]),
-        "start must be before end" in _error_text(period_errors[2]),
+        "start and end must be ISO 8601 timestamps" in error_text(period_errors[0]),
+        "start must be timezone-aware" in error_text(period_errors[1]),
+        "start must be before end" in error_text(period_errors[2]),
     ] == [True, True, True]
     assert all(result.is_error for result in period_errors)
-    assert all("Traceback" not in _error_text(result) for result in period_errors)
+    assert all("Traceback" not in error_text(result) for result in period_errors)
     captured = capfd.readouterr()
     assert malformed_event not in captured.err
     assert "Traceback" not in captured.err

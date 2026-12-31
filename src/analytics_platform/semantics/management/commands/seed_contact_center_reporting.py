@@ -9,12 +9,8 @@ from analytics_platform.semantics.models import (
     DashboardDefinition,
     ReportDefinition,
     ReportType,
-    SemanticDefinitionStatus,
 )
-from analytics_platform.semantics.reporting_contracts import (
-    validate_dashboard_layout,
-    validate_report_configuration,
-)
+from analytics_platform.semantics.publish_validation import publish_definition
 
 PRODUCT_KEY = "contact_center"
 
@@ -336,30 +332,23 @@ class Command(BaseCommand):
         project = self._project(options["project_id"])
         call_command("seed_contact_center_semantics", project_id=str(project.pk), verbosity=0)
         for key, (name, report_type, configuration) in REPORTS.items():
-            validate_report_configuration(report_type, configuration)
-            ReportDefinition.objects.update_or_create(
+            publish_definition(
+                ReportDefinition,
                 project=project,
                 product_key=PRODUCT_KEY,
                 key=key,
-                defaults={
-                    "name": name,
-                    "description": _report_description(report_type, configuration),
-                    "status": SemanticDefinitionStatus.PUBLISHED,
-                    "report_type": report_type,
-                    "configuration": configuration,
-                },
+                name=name,
+                description=_report_description(report_type, configuration),
+                report_type=report_type,
+                configuration=configuration,
             )
-        validate_dashboard_layout(DASHBOARD_LAYOUT)
-        DashboardDefinition.objects.update_or_create(
+        publish_definition(
+            DashboardDefinition,
             project=project,
             product_key=PRODUCT_KEY,
             key="pm_overview",
-            defaults={
-                "name": "Contact Center PM overview",
-                "description": "",
-                "status": SemanticDefinitionStatus.PUBLISHED,
-                "layout": DASHBOARD_LAYOUT,
-            },
+            name="Contact Center PM overview",
+            layout=DASHBOARD_LAYOUT,
         )
         self.stdout.write(
             self.style.SUCCESS(

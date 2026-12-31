@@ -121,6 +121,45 @@ def test_not_can_match_a_missing_property(project):
     assert set(matched.values_list("id", flat=True)) == {missing.id}
 
 
+@pytest.mark.parametrize(
+    ("condition", "expected"),
+    [
+        (
+            {"path": "properties.call.duration", "operator": "exists", "value": False},
+            {"no parent", "empty parent", "list parent", "text parent", "null parent"},
+        ),
+        (
+            {"not": {"path": "properties.call.duration", "operator": "equals", "value": 5}},
+            {"no parent", "empty parent", "list parent", "text parent", "null parent", "long"},
+        ),
+        (
+            {"not": {"path": "properties.call.duration", "operator": "less_than", "value": 10}},
+            {"no parent", "empty parent", "list parent", "text parent", "null parent", "long"},
+        ),
+        ({"path": "properties.call.duration", "operator": "exists"}, {"short", "long"}),
+        (
+            {"path": "properties.call.duration", "operator": "not_equals", "value": 5},
+            {"long"},
+        ),
+    ],
+)
+def test_nested_paths_treat_an_absent_parent_as_missing(project, condition, expected):
+    for actor, properties in {
+        "no parent": {},
+        "empty parent": {"call": {}},
+        "list parent": {"call": ["duration"]},
+        "text parent": {"call": "duration"},
+        "null parent": {"call": None},
+        "short": {"call": {"duration": 5}},
+        "long": {"call": {"duration": 50}},
+    }.items():
+        _event(project, actor=actor, properties=properties)
+
+    matched = apply_event_condition(Event.objects.filter(project=project), condition)
+
+    assert set(matched.values_list("distinct_id", flat=True)) == expected
+
+
 def test_group_compiler_filters_current_profile_properties(project):
     active = GroupProfile.objects.create(
         project=project,

@@ -1,14 +1,16 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
+from django.utils import timezone
 
 from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
 from analytics_platform.event_catalog.models import EventDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile
+from analytics_platform.semantics.account_health import execute_account_health
 from analytics_platform.semantics.models import (
     BehaviorDefinition,
     DashboardDefinition,
@@ -17,7 +19,6 @@ from analytics_platform.semantics.models import (
     SemanticDefinitionStatus,
 )
 from analytics_platform.semantics.reporting import (
-    execute_account_health,
     execute_dashboard,
     execute_report,
 )
@@ -205,7 +206,12 @@ def test_dashboard_executes_ordered_sections(project):
 
 def test_dashboard_exposes_configured_group_display_metadata(project):
     _seed(project)
-    _report(project, "calls", ReportType.KPI, {"behavior_key": "call_started"})
+    _report(
+        project,
+        "calls",
+        ReportType.RANKING,
+        {"behavior_key": "call_started", "group_type": "account"},
+    )
     DashboardDefinition.objects.create(
         project=project,
         product_key="contact_center",
@@ -379,6 +385,38 @@ def test_slipping_away_requires_prior_value_and_recent_inactivity(project):
             "prior_event_count": 1,
             "recent_event_count": 0,
         }
+    ]
+
+
+def test_slipping_away_does_not_count_days_that_have_not_happened(project):
+    _seed(project)
+    now = timezone.now()
+    for days_ago in (30, 0):
+        seen_at = now - timedelta(days=days_ago, hours=1)
+        _event(project, "call_initiated", "agent:4", "acme", seen_at)
+    Event.objects.filter(groups__account="bravo").delete()
+    _event(project, "call_initiated", "agent:5", "bravo", now - timedelta(days=16, hours=1))
+    _report(
+        project,
+        "slipping",
+        ReportType.SLIPPING_AWAY,
+        {
+            "behavior_key": "call_started",
+            "audience_key": "active_contact_center_accounts",
+            "group_type": "account",
+            "inactivity_days": 14,
+        },
+    )
+
+    data = execute_report(
+        project,
+        product_key="contact_center",
+        report_key="slipping",
+        period=TimeRange.create(now - timedelta(days=60), now + timedelta(days=20)),
+    )["data"]
+
+    assert [(row["group_key"], row["inactive_days"]) for row in data["groups"]["items"]] == [
+        ("bravo", 16)
     ]
 
 

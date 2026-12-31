@@ -3,35 +3,34 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
 from django.contrib.admin.views.decorators import staff_member_required
+from django.db.models import CharField, Func
+from django.db.models.fields.json import KeyTextTransform, KeyTransform
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, render
 from django.urls import reverse
 from rest_framework import status
-from rest_framework.permissions import IsAdminUser
 from rest_framework.response import Response
-from rest_framework.views import APIView
 
-from analytics_platform.analytics.contracts import AnalyticsInputError, TimeRange
+from analytics_platform.analytics.contracts import (
+    AnalyticsInputError,
+    AnalyticsNotFoundError,
+    TimeRange,
+)
 from analytics_platform.catalog.models import Project
-from analytics_platform.common.analytics_execution import (
-    AnalyticsLimitError,
-    run_bounded_analytics_query,
-)
+from analytics_platform.common.analytics_execution import run_bounded_analytics_query
+from analytics_platform.common.views import StaffAPIView
 from analytics_platform.group_analytics.models import GroupProfile
-from analytics_platform.semantics.reporting import (
-    execute_account_health,
-    execute_dashboard,
-    resolve_dashboard,
-)
+from analytics_platform.semantics.account_health import execute_account_health
+from analytics_platform.semantics.reporting import execute_dashboard, resolve_dashboard
 from analytics_platform.semantics.reporting_contracts import (
     validate_dashboard_profile_filters,
 )
 from analytics_platform.semantics.serializers import DashboardResultQuerySerializer
 
+MAX_FILTER_OPTIONS = 200
 
-class DashboardResultView(APIView):
-    permission_classes = [IsAdminUser]
 
+class DashboardResultView(StaffAPIView):
     def get(self, request, project_id, dashboard_key):
         project = get_object_or_404(Project, pk=project_id)
         serializer = DashboardResultQuerySerializer(data=request.query_params)
@@ -57,10 +56,17 @@ class DashboardResultView(APIView):
 @staff_member_required
 def dashboard_demo(request, project_id, product_key, dashboard_key):
     project = get_object_or_404(Project, pk=project_id)
-    try:
+
+    def load_page():
         dashboard = resolve_dashboard(project, product_key, dashboard_key)
-    except AnalyticsInputError as error:
+        return dashboard, _dashboard_filter_options(project, dashboard)
+
+    try:
+        dashboard, filter_options = run_bounded_analytics_query(load_page)
+    except AnalyticsNotFoundError as error:
         raise Http404(str(error)) from error
+    except AnalyticsInputError as error:
+        return HttpResponse(str(error), status=400, content_type="text/plain")
     api_url = reverse(
         "dashboard-results",
         kwargs={"project_id": project.pk, "dashboard_key": dashboard.key},
@@ -93,7 +99,7 @@ def dashboard_demo(request, project_id, product_key, dashboard_key):
                 "initialEnd": initial_period["end"] if initial_period else None,
                 "accountUrlTemplate": account_url_template,
                 "groupType": dashboard.layout.get("group_type"),
-                "filterOptions": _dashboard_filter_options(project, dashboard),
+                "filterOptions": filter_options,
             },
         },
     )
@@ -122,10 +128,10 @@ def account_health_demo(
                 period=period,
             )
         )
-    except AnalyticsLimitError as error:
-        return HttpResponse(str(error), status=400, content_type="text/plain")
-    except AnalyticsInputError as error:
+    except AnalyticsNotFoundError as error:
         raise Http404(str(error)) from error
+    except AnalyticsInputError as error:
+        return HttpResponse(str(error), status=400, content_type="text/plain")
     dashboard_url = reverse(
         "dashboard-demo",
         kwargs={
@@ -180,24 +186,27 @@ def _dashboard_filter_options(project, dashboard):
     group_type = dashboard.layout.get("group_type")
     if not properties or not group_type:
         return []
-    labels = dashboard.layout.get("account_health", {}).get("profile_property_labels", {})
-    profiles = GroupProfile.objects.filter(project=project, group_type=group_type).values_list(
-        "properties", flat=True
-    )
-    options = []
-    for property_name in properties:
-        values = sorted(
-            {
-                value
-                for profile in profiles
-                if isinstance((value := profile.get(property_name)), str) and value
-            }
-        )
-        options.append(
-            {
-                "property": property_name,
-                "label": labels.get(property_name, property_name.replace("_", " ").title()),
-                "values": values,
-            }
-        )
-    return options
+    labels = (dashboard.layout.get("account_health") or {}).get("profile_property_labels", {})
+    profiles = GroupProfile.objects.filter(project=project, group_type=group_type)
+    return [
+        {
+            "property": property_name,
+            "label": labels.get(property_name, property_name.replace("_", " ").title()),
+            "values": list(
+                profiles.alias(
+                    _type=Func(
+                        KeyTransform(property_name, "properties"),
+                        function="jsonb_typeof",
+                        output_field=CharField(),
+                    )
+                )
+                .annotate(_value=KeyTextTransform(property_name, "properties"))
+                .filter(_type="string")
+                .exclude(_value="")
+                .order_by("_value")
+                .values_list("_value", flat=True)
+                .distinct()[:MAX_FILTER_OPTIONS]
+            ),
+        }
+        for property_name in properties
+    ]

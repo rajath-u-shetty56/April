@@ -10,10 +10,13 @@ from analytics_platform.semantics.conditions import (
 )
 from analytics_platform.semantics.publish_validation import (
     validate_dashboard_references,
+    validate_not_in_use,
     validate_report_references,
 )
 from analytics_platform.semantics.reporting_contracts import (
     ReportConfigurationError,
+    reject_unknown_dashboard_fields,
+    reject_unknown_report_fields,
     validate_dashboard_layout,
     validate_report_configuration,
 )
@@ -47,7 +50,21 @@ class ReportType(models.TextChoices):
     FEATURE_AUDIT = "feature_audit", "Feature audit"
 
 
-class BehaviorDefinition(UUIDTimeStampedModel):
+class SemanticDefinition(UUIDTimeStampedModel):
+    """Checks shared by every definition that other definitions can refer to by key."""
+
+    class Meta:
+        abstract = True
+
+    def clean(self) -> None:
+        super().clean()
+        try:
+            validate_not_in_use(self)
+        except ReportConfigurationError as error:
+            raise ValidationError(str(error)) from error
+
+
+class BehaviorDefinition(SemanticDefinition):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -83,7 +100,7 @@ class BehaviorDefinition(UUIDTimeStampedModel):
         return f"{self.project}:{namespace}{self.key}"
 
 
-class AudienceDefinition(UUIDTimeStampedModel):
+class AudienceDefinition(SemanticDefinition):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -120,7 +137,7 @@ class AudienceDefinition(UUIDTimeStampedModel):
         return f"{self.project}:{namespace}{self.key}"
 
 
-class FeatureDefinition(UUIDTimeStampedModel):
+class FeatureDefinition(SemanticDefinition):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -160,13 +177,20 @@ class FeatureDefinition(UUIDTimeStampedModel):
             raise ValidationError(
                 {"behavior": "Feature and behavior must belong to one product scope."}
             )
+        if (
+            self.status == SemanticDefinitionStatus.PUBLISHED
+            and self.behavior.status != SemanticDefinitionStatus.PUBLISHED
+        ):
+            raise ValidationError(
+                {"behavior": "A published feature requires a published behavior."}
+            )
 
     def __str__(self) -> str:
         namespace = f"{self.product_key}/" if self.product_key else ""
         return f"{self.project}:{namespace}{self.key}"
 
 
-class ReportDefinition(UUIDTimeStampedModel):
+class ReportDefinition(SemanticDefinition):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -198,10 +222,10 @@ class ReportDefinition(UUIDTimeStampedModel):
         if self.status == SemanticDefinitionStatus.PUBLISHED:
             try:
                 validate_report_configuration(self.report_type, self.configuration)
+                reject_unknown_report_fields(self.report_type, self.configuration)
                 validate_report_references(
                     self.project,
                     product_key=self.product_key,
-                    report_type=self.report_type,
                     configuration=self.configuration,
                 )
             except ReportConfigurationError as error:
@@ -212,7 +236,7 @@ class ReportDefinition(UUIDTimeStampedModel):
         return f"{self.project}:{namespace}{self.key}"
 
 
-class DashboardDefinition(UUIDTimeStampedModel):
+class DashboardDefinition(SemanticDefinition):
     project = models.ForeignKey(
         Project,
         on_delete=models.CASCADE,
@@ -243,12 +267,12 @@ class DashboardDefinition(UUIDTimeStampedModel):
         if self.status == SemanticDefinitionStatus.PUBLISHED:
             try:
                 validate_dashboard_layout(self.layout)
-                if self.product_key:
-                    validate_dashboard_references(
-                        self.project,
-                        product_key=self.product_key,
-                        layout=self.layout,
-                    )
+                reject_unknown_dashboard_fields(self.layout)
+                validate_dashboard_references(
+                    self.project,
+                    product_key=self.product_key,
+                    layout=self.layout,
+                )
             except ReportConfigurationError as error:
                 raise ValidationError({"layout": str(error)}) from error
 

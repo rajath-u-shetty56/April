@@ -8,7 +8,7 @@ from analytics_platform.event_catalog.services import (
     observe_event_properties,
     touch_event_definition,
 )
-from analytics_platform.events.models import Event
+from analytics_platform.events.models import GROUP_IDENTIFY_EVENT, Event
 from analytics_platform.group_analytics.services import observe_group_properties
 from analytics_platform.ingestion.contracts import group_identify_values
 from analytics_platform.ingestion.errors import IngestionError
@@ -89,7 +89,7 @@ class Command(BaseCommand):
     @staticmethod
     def _observe_event(project, row):
         occurred_at = row["timestamp"]
-        if row["event"] == "$groupidentify":
+        if row["event"] == GROUP_IDENTIFY_EVENT:
             try:
                 group_type, _group_key, properties = group_identify_values(row)
             except IngestionError as exc:

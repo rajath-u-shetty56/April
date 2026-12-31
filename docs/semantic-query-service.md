@@ -48,7 +48,7 @@ assistance behavior.
 
 ### Evaluate matching rows in Python
 
-This would reuse the pure condition evaluator but would require loading bounded
+This would need a second implementation of the condition grammar and loading bounded
 event sets into memory. Row limits could make analytics incomplete, so this is not
 appropriate for trusted metrics.
 
@@ -64,7 +64,7 @@ Using an unsupported path for the target produces a sanitized configuration erro
 This means a published behavior cannot silently apply a current group property to
 historical events, and an audience cannot accidentally query event fields.
 
-Operators retain the existing evaluator semantics documented in
+Operators have the semantics documented in
 `docs/semantic-condition-engine.md`:
 
 - equality and membership use strict JSON types;
@@ -143,7 +143,7 @@ report execution uses the same compiled semantics.
 
 ## Current boundary
 
-**Implemented:** condition evaluation in Python (`semantics/conditions.py`);
+**Implemented:** condition validation in Python (`semantics/conditions.py`);
 compilation to PostgreSQL for published behaviors and current group-profile
 audiences; `query_behavior_usage` and `analyze_feature_adoption`; integration with
 the generic reporting runner and analytics group services for reports that need

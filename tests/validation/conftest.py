@@ -6,6 +6,7 @@ from rest_framework.test import APIClient
 
 from analytics_platform.ingestion.credentials import create_credential
 from scripts.mock_analytics_dataset import BATCH_SIZE, build_dataset
+from tests.support import store_mock_dataset
 
 
 @pytest.fixture
@@ -26,6 +27,12 @@ def ingested_mock_dataset(project):
         assert response.data["accepted"] == len(batch)
         assert response.data["rejected"] == 0
     return dataset
+
+
+@pytest.fixture
+def stored_mock_dataset(project):
+    """Same dataset written directly, for tests that are not about ingestion."""
+    return store_mock_dataset(project)
 
 
 @pytest.fixture

@@ -10,6 +10,7 @@ from mcp.client import Client
 from pydantic import ValidationError
 from rest_framework.test import APIClient
 
+from analytics_platform.common.analytics_execution import set_analytics_statement_timeout
 from analytics_platform.event_catalog.models import EventDefinition, EventPropertyDefinition
 from analytics_platform.events.models import Event
 from analytics_platform.group_analytics.models import GroupProfile, GroupPropertyDefinition
@@ -27,11 +28,6 @@ from analytics_platform.semantics.models import (
 )
 
 pytestmark = pytest.mark.django_db(transaction=True)
-
-
-@pytest.fixture
-def anyio_backend():
-    return "asyncio"
 
 
 def _seed(project):
@@ -575,16 +571,16 @@ async def test_generic_mcp_tools_return_discovery_queries_state_and_comparison(p
 
 @pytest.mark.anyio
 async def test_database_timeout_is_applied_only_by_mcp_analytics_execution(project, monkeypatch):
-    from analytics_platform.mcp_adapter import server as server_module
+    from analytics_platform.common import analytics_execution
 
     calls = []
-    original = server_module._set_analytics_statement_timeout
+    original = analytics_execution.set_analytics_statement_timeout
 
     def record_timeout():
         calls.append(True)
         original()
 
-    monkeypatch.setattr(server_module, "_set_analytics_statement_timeout", record_timeout)
+    monkeypatch.setattr(analytics_execution, "set_analytics_statement_timeout", record_timeout)
     async with Client(create_server(project.pk)) as client:
         result = await client.call_tool("discover_analytics_catalog", {})
 
@@ -623,15 +619,12 @@ async def test_mcp_rejects_oversized_structured_results(project, monkeypatch):
     assert "sensitive-value" not in str(result.content)
 
 
-@pytest.mark.skipif(connection.vendor != "postgresql", reason="PostgreSQL local timeout behavior")
 def test_analytics_statement_timeout_resets_at_transaction_boundary():
-    from analytics_platform.mcp_adapter.server import _set_analytics_statement_timeout
-
     with connection.cursor() as cursor:
         cursor.execute("SHOW statement_timeout")
         before = cursor.fetchone()[0]
     with transaction.atomic():
-        _set_analytics_statement_timeout()
+        set_analytics_statement_timeout()
         with connection.cursor() as cursor:
             cursor.execute(
                 "SELECT current_setting('statement_timeout')::interval = "
