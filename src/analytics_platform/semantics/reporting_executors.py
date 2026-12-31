@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from django.db.models import Count, F, Max, Min, OuterRef, Q, Subquery
 from django.db.models.fields.json import KeyTextTransform
 from django.db.models.functions import TruncDay, TruncMonth, TruncWeek
+from django.utils import timezone
 
 from analytics_platform.analytics.contracts import BoundedList, TimeRange, iso_utc
 from analytics_platform.analytics.group_queries import analyze_group_funnel
@@ -309,7 +310,9 @@ def _execute_slipping_away(project, product_key, config, period, *, limit, group
     eligible_keys, audience = _eligible_group_keys(project, product_key, config, group_scope)
     inactivity_days = config["inactivity_days"]
     minimum_prior_events = config.get("minimum_prior_events", 1)
-    inactivity_cutoff = period.end - timedelta(days=inactivity_days)
+    # Days that have not happened yet are not inactivity.
+    observed_until = min(period.end, timezone.now())
+    inactivity_cutoff = observed_until - timedelta(days=inactivity_days)
     aggregates = {
         row["_report_group_key"]: row
         for row in (
@@ -340,7 +343,7 @@ def _execute_slipping_away(project, product_key, config, period, *, limit, group
             {
                 "group_key": group_key,
                 "last_seen_at": iso_utc(last_seen),
-                "inactive_days": (period.end - last_seen).days,
+                "inactive_days": (observed_until - last_seen).days,
                 "prior_event_count": prior,
                 "recent_event_count": recent,
             }

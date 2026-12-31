@@ -1,3 +1,4 @@
+from datetime import timedelta
 from uuid import uuid4
 
 from django.core.exceptions import RequestDataTooBig
@@ -107,11 +108,15 @@ class CaptureView(IngestionAPIView):
 class BulkView(IngestionAPIView):
     def post(self, request):
         payloads = validate_batch(request.data)
+        # Distinct arrival times keep the producer's order when event timestamps are equal.
         results = [
             ingest_event(
-                request.auth, payload, request_id=self.request_id, received_at=self.received_at
+                request.auth,
+                payload,
+                request_id=self.request_id,
+                received_at=self.received_at + timedelta(microseconds=index),
             )[0]
-            for payload in payloads
+            for index, payload in enumerate(payloads)
         ]
         accepted = sum(result["status"] == "accepted" for result in results)
         return Response(

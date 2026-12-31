@@ -85,7 +85,7 @@ class GroupTimeline:
     states: tuple[dict[str, object], ...]
 
     def state_at(self, event: Mapping[str, object]) -> dict[str, object]:
-        index = bisect_right(self.keys, _state_order(event)) - 1
+        index = bisect_right(self.keys, _occurrence_order(event)) - 1
         return self.states[index] if index >= 0 else {}
 
 
@@ -468,7 +468,9 @@ def analyze_group_funnel(
         else None
     )
 
-    cohort_events: dict[tuple[str, object], list[tuple[int, datetime, UUID]]] = defaultdict(list)
+    cohort_events: dict[tuple[str, object], list[tuple[tuple[datetime, datetime, UUID], int]]] = (
+        defaultdict(list)
+    )
     needs_group = bool(filters) or allowed_group_keys is not None
     row_group_type = (
         correlation_group_type if correlation_kind == "group_key" or needs_group else None
@@ -522,7 +524,7 @@ def analyze_group_funnel(
                         continue
                 if not _matches_group_filters(properties, filters):
                     continue
-            cohort_events[cohort_key].append((step_index, row["timestamp"], row["uuid"]))
+            cohort_events[cohort_key].append((_occurrence_order(row), step_index))
 
     reached_by_step: list[list[tuple[str, object]]] = [[] for _ in rules]
     for cohort_key, events in cohort_events.items():
@@ -530,9 +532,7 @@ def analyze_group_funnel(
         # conversion window, and the latest predecessor is always the best one for later events.
         # Later steps go first within one event so it cannot satisfy two consecutive steps.
         latest: list[datetime | None] = [None] * len(rules)
-        for step_index, timestamp, _event_uuid in sorted(
-            events, key=lambda row: (row[1], row[2], -row[0])
-        ):
+        for (timestamp, *_), step_index in sorted(events, key=lambda row: (row[0], -row[1])):
             if step_index > 0:
                 previous = latest[step_index - 1]
                 if previous is None or (
@@ -989,6 +989,8 @@ def _matches_group_filters(properties, filters):
         present = name in properties
         actual = properties.get(name)
         expected = item.get("value")
+        # Only values of the requested type have an order; null never matches a range.
+        ordered = present and observed_non_null_type(actual) == observed_non_null_type(expected)
         if operator == "exists":
             matched = present
         elif operator == "eq":
@@ -1002,13 +1004,13 @@ def _matches_group_filters(properties, filters):
                 _strict_equal(actual, candidate) for candidate in expected
             )
         elif operator == "gt":
-            matched = present and actual > expected
+            matched = ordered and actual > expected
         elif operator == "gte":
-            matched = present and actual >= expected
+            matched = ordered and actual >= expected
         elif operator == "lt":
-            matched = present and actual < expected
+            matched = ordered and actual < expected
         else:
-            matched = present and actual <= expected
+            matched = ordered and actual <= expected
         if not matched:
             return False
     return True
@@ -1059,7 +1061,7 @@ def _load_group_timelines(project, group_type, *, before, inclusive=False, group
     if group_key is not None:
         query = query.filter(_aq_group_key=group_key)
     _require_bounded_group_history(query.count())
-    rows = _in_state_order(query)
+    rows = _in_occurrence_order(query)
     state = defaultdict(dict)
     keys = defaultdict(list)
     snapshots = defaultdict(list)
@@ -1070,7 +1072,7 @@ def _load_group_timelines(project, group_type, *, before, inclusive=False, group
         if not isinstance(group_key, str) or not isinstance(changes, dict):
             continue
         state[group_key].update(changes)
-        keys[group_key].append(_state_order(row))
+        keys[group_key].append(_occurrence_order(row))
         snapshots[group_key].append(dict(state[group_key]))
     return {key: GroupTimeline(tuple(keys[key]), tuple(snapshots[key])) for key in keys}
 
@@ -1092,15 +1094,15 @@ def _groupidentify_rows(project, group_type, *, start, end, group_key=None):
     if group_key is not None:
         query = query.filter(_aq_group_key=group_key)
     _require_bounded_group_history(query.count())
-    return tuple(_in_state_order(query))
+    return tuple(_in_occurrence_order(query))
 
 
-def _state_order(row):
+def _occurrence_order(row):
     """Break timestamp ties by arrival, as the current group profile does."""
     return row["timestamp"], row["received_at"], row["uuid"]
 
 
-def _in_state_order(query):
+def _in_occurrence_order(query):
     return query.order_by("timestamp", "received_at", "uuid").values(
         "timestamp", "received_at", "uuid", "properties"
     )

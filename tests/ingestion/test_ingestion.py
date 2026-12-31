@@ -135,6 +135,16 @@ def test_envelope_rejections(producer, event, field, value, code, response_field
     assert events().count() == 0
 
 
+def test_bulk_arrival_times_keep_the_producer_order(producer, event):
+    batch = [{**event, "uuid": str(uuid4()), "event": f"step_{index}"} for index in range(5)]
+    response = producer.post("/api/v1/bulk/", {"events": batch}, format="json")
+    assert response.data["accepted"] == 5
+
+    arrivals = events().order_by("received_at").values_list("event", "received_at")
+    assert [name for name, _ in arrivals] == [item["event"] for item in batch]
+    assert len({received_at for _, received_at in arrivals}) == 5
+
+
 def test_bulk_partial_rejection(producer, event):
     bad = {**event, "uuid": str(uuid4()), "timestamp": "bad"}
     other = {**event, "uuid": str(uuid4()), "event": "ticket_updated"}

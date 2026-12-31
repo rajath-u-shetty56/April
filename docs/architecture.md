@@ -130,6 +130,8 @@ hidden properties are excluded from discovery and rejected when explicitly refer
 
 Event and product filters are resolved against visible or verified event definitions; unknown
 selectors are input errors, and an explicit selector does not include hidden event definitions.
+An empty product selects events that arrived without one, as the catalog lists them. Range filters
+never match a null value.
 Event-property references require an event and may omit product to span every matching visible
 definition across products. Property queries return coverage per definition: base event count,
 property-present count (including explicit JSON null), explicit-null count, missing-property count,
@@ -152,9 +154,8 @@ group. Funnels can correlate ordered steps by group key, exact `distinct_id`, or
 string or number event property. Each step requires a distinct later occurrence, and correlation
 values are not returned. A funnel needs `state_basis` only when group filters read profile state.
 A group activity comparison covers every group that matches in either window and uses its actual
-counts in both. Profile history breaks timestamp ties by arrival time. Two identifications of one
-group with the same timestamp in one bulk request share an arrival time, so their historical order is
-not defined.
+counts in both. Funnels, event-time analyses, and profile history break timestamp ties by arrival
+time. Items in one bulk request arrive in list order.
 Comparisons reuse a shared comparison
 service so event and group tools report aligned current, baseline, delta, and percent-change rows
 through one contract.

@@ -477,6 +477,9 @@ def _apply_filters(query: QuerySet, conditions: Sequence[Mapping[str, object]]) 
         reference = condition.get("property_reference")
         if reference is not None:
             expression = KeyTransform(reference.property_name, "properties")
+        elif field == "product" and condition["operator"] in {"eq", "in"}:
+            # The catalog lists events without a product under an empty product key.
+            expression = F("_aq_scope_product")
         elif field == "product":
             expression = KeyTextTransform("product", "properties")
         elif field == "group_key":
@@ -487,6 +490,13 @@ def _apply_filters(query: QuerySet, conditions: Sequence[Mapping[str, object]]) 
         matches = _value_query(alias, condition["operator"], condition["value"])
         if reference is not None:
             present = Q(properties__has_key=reference.property_name)
+            if condition["operator"] in PROPERTY_RANGE_OPERATORS:
+                # JSON null sorts below every other value; only its text form is SQL NULL.
+                text_alias = f"_aq_filter_text_{index}"
+                query = query.alias(
+                    **{text_alias: KeyTextTransform(reference.property_name, "properties")}
+                )
+                present &= Q(**{f"{text_alias}__isnull": False})
             matches = (
                 _property_scope_query(reference)
                 & present
@@ -606,7 +616,7 @@ def _bounded_event_rows(query, maximum_rows):
             f"event-time analysis is limited to {maximum_rows} matching events; add filters"
         )
     return tuple(
-        query.order_by("timestamp", "uuid").values(
+        query.order_by("timestamp", "received_at", "uuid").values(
             "uuid", "timestamp", "received_at", "distinct_id", "groups", "event", "properties"
         )
     )
