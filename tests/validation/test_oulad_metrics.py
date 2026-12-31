@@ -274,7 +274,6 @@ def check_csv_results(data, registrations, activity):
     assert {day_number(row["period_start"]): row["value"] for row in data["active"]["rows"]} == {
         day: sum(day in days for days in all_days.values())
         for day in range(START_DAY, END_DAY)
-        if any(day in days for days in all_days.values())
     }
     assert [row["value"] for row in data["new"]["rows"]] == [
         sum(min(days) == day for days in all_days.values()) for day in range(START_DAY, END_DAY)
@@ -530,7 +529,7 @@ def assert_multi_course_totals(data, registrations, activity):
 
     assert any(len(enrollments_by_day[day]) > len(actors) for day, actors in actors_by_day.items())
     assert [row["value"] for row in data["active"]["rows"]] == [
-        len(actors_by_day[day]) for day in sorted(actors_by_day)
+        len(actors_by_day.get(day, ())) for day in range(START_DAY, END_DAY)
     ]
     assert [row["value"] for row in data["new"]["rows"]] == [
         sum(first == day for first in first_activity.values()) for day in range(START_DAY, END_DAY)
@@ -673,7 +672,7 @@ def test_oulad_multiple_offerings_and_replay(project, dashboard_client):
     later = report_data(dashboard_client(dashboard_params(19, END_DAY)).json())
     assert later["new"]["rows"] == after[19 - START_DAY :]
     empty = report_data(dashboard_client(dashboard_params(300, 307)).json())
-    assert empty["active"]["rows"] == []
+    assert [row["value"] for row in empty["active"]["rows"]] == [0] * 7
     assert empty["power_7"]["active_entities"] == 0
     assert all(row["percentage"] is None for row in empty["power_7"]["rows"])
     short = report_data(dashboard_client(dashboard_params(END_DAY - 3, END_DAY)).json())

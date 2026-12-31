@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 from datetime import datetime
@@ -30,7 +31,7 @@ def test_analysis_script_can_be_invoked_directly():
     assert "generic structured analytics" in result.stdout
 
 
-def test_analysis_script_bootstraps_repository_and_django_paths():
+def test_analysis_script_bootstraps_repository_and_django_paths(active_test_database_url):
     repository = Path(__file__).resolve().parents[2]
 
     result = subprocess.run(
@@ -41,6 +42,7 @@ def test_analysis_script_bootstraps_repository_and_django_paths():
             "00000000-0000-0000-0000-000000000000",
         ],
         cwd=repository,
+        env={**os.environ, "DATABASE_URL": active_test_database_url},
         capture_output=True,
         text=True,
         check=False,
