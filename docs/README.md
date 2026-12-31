@@ -25,7 +25,6 @@ update the doc in the same change.
 | June parity / backlog | [research/june-feature-parity.md](research/june-feature-parity.md) | Cross-check [metric-reference.md](metric-reference.md); do not implement from research alone |
 | Mock data or PostHog parity scripts | [../scripts/AGENTS.md](../scripts/AGENTS.md), [../README.md](../README.md) | `scripts/mock_analytics_*.py`, `tests/validation/` |
 | Stress-test program (tiers, archetypes) | [research/stress-test-program.md](research/stress-test-program.md) | `tests/validation/` |
-| Cross-domain stress test (education) | [research/oulad-stress-test.md](research/oulad-stress-test.md) | `tests/validation/test_oulad_metrics.py` |
 
 Repository entry for agents: [../AGENTS.md](../AGENTS.md). Skill routers:
 [../.agents/skills/working-on-april/SKILL.md](../.agents/skills/working-on-april/SKILL.md),
@@ -48,7 +47,6 @@ Repository entry for agents: [../AGENTS.md](../AGENTS.md). Skill routers:
 | [customer-onboarding-and-semantic-configuration.md](customer-onboarding-and-semantic-configuration.md) | Target customer setup flow; what is implemented vs deferred | Step-by-step UI spec |
 | [research/june-platform-research.md](research/june-platform-research.md) | June narrative research (confirmed / inference / recommendation) | April implementation status table |
 | [research/june-feature-parity.md](research/june-feature-parity.md) | Per-feature June vs April status and backlog | Metric formulas for shipped code |
-| [research/oulad-stress-test.md](research/oulad-stress-test.md) | OULAD dataset validation procedure | — |
 | [research/AGENTS.md](research/AGENTS.md) | Rules for writing research and promoting to metric-reference | — |
 | [../README.md](../README.md) | Local setup, mock load, MCP config, verification commands | Architecture depth |
 
@@ -70,9 +68,8 @@ src/analytics_platform/
 └── common/               Shared fields, property catalog merge helpers
 
 src/config/urls.py        Health, admin, demo UI, API mounts
-tests/                    Mirror app names; validation/ for mock + OULAD integration
+tests/                    Mirror app names; validation/ for mock dataset integration
 scripts/                  Mock ingest, analysis, PostHog export, MCP runner
-prototypes/contact-center-pm/   Pre-Django semantic experiment (not production)
 ```
 
 **Staff HTTP surfaces**
@@ -95,7 +92,6 @@ prototypes/contact-center-pm/   Pre-Django semantic experiment (not production)
 | Semantics / reporting | `tests/semantics/` |
 | MCP | `tests/mcp_adapter/` |
 | End-to-end mock dataset | `tests/validation/test_mock_*.py`, `scripts/mock_analytics_analysis.py` |
-| OULAD (opt-in) | `tests/validation/test_oulad_metrics.py` |
 
 Run focused tests while iterating. Full gate is listed in [../AGENTS.md](../AGENTS.md).
 

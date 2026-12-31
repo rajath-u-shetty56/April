@@ -122,9 +122,7 @@ for three of ten product-active account-days, frequency is 30%.
 
 **Usage depth and repeat use.** Semantic adoption exposes total volume and per-group counts. The
 generic group adoption query also exposes median events per adopting group with explicit state
-bases. Feature repeat usage can be configured through retention. The standalone Contact Center
-prototype has its own depth, stickiness, and abandonment calculations. Its runtime and rules
-are documented separately. [Prototype guide](../prototypes/contact-center-pm/README.md)
+bases. Feature repeat usage can be configured through retention.
 
 ## Account usage and risk
 

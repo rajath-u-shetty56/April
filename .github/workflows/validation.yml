@@ -1,5 +1,4 @@
 # Tier 0–4 validation gate plus full unit suite and lint.
-# OULAD (Tier 3) is opt-in: see validation-oulad.yml.
 name: Validation
 
 on:
